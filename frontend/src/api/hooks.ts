@@ -17,6 +17,7 @@ import type {
   EvolutionView,
   HealthResponse,
   ImportKind,
+  ReconciliationView,
   ImportStatus,
   ImportSummary,
   JobsStatus,
@@ -47,6 +48,7 @@ export const queryKeys = {
   latestQuotes: ["quotes", "latest"] as const,
   trades: (origin?: TradeOrigin) => ["trades", origin ?? "manual"] as const,
   jobsStatus: ["jobs", "status"] as const,
+  reconciliation: ["portfolio", "reconciliation"] as const,
 };
 
 /* ── Queries ─────────────────────────────────────────────────────────────── */
@@ -120,6 +122,14 @@ export function useImportStatus() {
   return useQuery({
     queryKey: queryKeys.importStatus,
     queryFn: () => apiGet<ImportStatus>("/api/imports/status"),
+  });
+}
+
+/** `GET /api/portfolio/reconciliation`: B3's position vs the traded one. */
+export function useReconciliation() {
+  return useQuery({
+    queryKey: queryKeys.reconciliation,
+    queryFn: () => apiGet<ReconciliationView>("/api/portfolio/reconciliation"),
   });
 }
 

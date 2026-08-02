@@ -98,6 +98,34 @@ class Provento(Base):
     )
 
 
+class PositionReport(Base):
+    """One position line from the B3 *Relatório Consolidado Mensal*.
+
+    The Resumo de Negociação only records buys and sells, so conversions,
+    grupamentos and incorporações never reach it and its net quantity drifts from
+    reality. This report is the custodian's own view of what is held, including
+    lent shares and fixed income, so it is what reconciles the portfolio.
+    """
+
+    __tablename__ = "position_report"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    reference_date: Mapped[_date] = mapped_column(Date, nullable=False, index=True)
+    # 'acao' | 'bdr' | 'etf' | 'fundo' | 'emprestimo' | 'renda_fixa' | 'tesouro'
+    category: Mapped[str] = mapped_column(String, nullable=False, index=True)
+    # Absent for fixed income, which has no negotiation code.
+    ticker: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
+    product: Mapped[str] = mapped_column(String, nullable=False)
+    institution: Mapped[str | None] = mapped_column(String, nullable=True)
+    quantity: Mapped[Decimal | None] = mapped_column(Numeric(18, 8), nullable=True)
+    price: Mapped[Decimal | None] = mapped_column(Numeric(18, 6), nullable=True)
+    value: Mapped[Decimal] = mapped_column(Numeric(18, 2), nullable=False)
+    source_file: Mapped[str | None] = mapped_column(String, nullable=True)
+    imported_at: Mapped[_datetime] = mapped_column(
+        DateTime, nullable=False, default=_utcnow, server_default=func.now()
+    )
+
+
 class TargetAllocation(Base):
     """Desired portfolio weights (task 06). Unique per (kind, key)."""
 

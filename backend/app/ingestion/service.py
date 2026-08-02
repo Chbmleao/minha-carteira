@@ -18,6 +18,9 @@ outright.
 
 ``transactions`` carries a second scope on top of the window, ``origin='import'``,
 so manually-entered trades (task 02b, ``origin='manual'``) survive re-imports.
+
+``posicao`` (Relatório Consolidado Mensal) is keyed by the month it reports, so a
+re-upload replaces that month alone and months accumulate into a history.
 """
 
 from __future__ import annotations
@@ -28,10 +31,10 @@ from io import BytesIO
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import Session
 
-from app.ingestion import positions, proventos, transactions
-from app.models import PositionSummary, Provento, Transaction
+from app.ingestion import position_report, positions, proventos, transactions
+from app.models import PositionReport, PositionSummary, Provento, Transaction
 
-VALID_KINDS = ("positions", "transactions", "proventos")
+VALID_KINDS = ("positions", "transactions", "proventos", "posicao")
 
 
 def import_file(
@@ -50,6 +53,9 @@ def import_file(
     elif kind == "transactions":
         rows, warnings = transactions.parse_transactions(buffer)
         _replace_transactions(db, rows, filename)
+    elif kind == "posicao":
+        rows, warnings = position_report.parse_position_report(buffer, filename)
+        _replace_position_report(db, rows, filename)
     else:  # proventos
         rows, warnings = proventos.parse_proventos(buffer)
         _replace_proventos(db, rows, filename)
@@ -83,6 +89,13 @@ def import_status(db: Session) -> dict:
         ),
         "proventos": _table_status(
             db, Provento, Provento.imported_at, Provento.pay_date, Provento.pay_date
+        ),
+        "position_report": _table_status(
+            db,
+            PositionReport,
+            PositionReport.imported_at,
+            PositionReport.reference_date,
+            PositionReport.reference_date,
         ),
     }
 
@@ -124,6 +137,18 @@ def _replace_proventos(db: Session, rows: list[dict], filename: str | None) -> N
             covered = or_(covered, Provento.pay_date.is_(None))
         db.execute(delete(Provento).where(covered))
     db.add_all([Provento(source_file=filename, **row) for row in rows])
+
+
+def _replace_position_report(
+    db: Session, rows: list[dict], filename: str | None
+) -> None:
+    """Replace the reported month; other months stay so history accumulates."""
+    months = {row["reference_date"] for row in rows}
+    if months:
+        db.execute(
+            delete(PositionReport).where(PositionReport.reference_date.in_(months))
+        )
+    db.add_all([PositionReport(source_file=filename, **row) for row in rows])
 
 
 def _date_window(rows: list[dict], field: str) -> tuple[_date, _date] | None:

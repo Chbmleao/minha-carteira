@@ -219,7 +219,11 @@ export interface CnpjOverrideResult {
 /* ── Ingestion / import (ImportStatus / ImportSummary) ───────────────────── */
 
 /** The `{kind}` path segment accepted by `POST /api/import/{kind}`. */
-export type ImportKind = "positions" | "transactions" | "proventos";
+export type ImportKind =
+  | "positions"
+  | "transactions"
+  | "proventos"
+  | "posicao";
 
 /** Row count, last import and covered period for one ingested table (`TableStatus`). */
 export interface TableStatus {
@@ -237,6 +241,35 @@ export interface ImportStatus {
   transactions: TableStatus;
   position_summary: TableStatus;
   proventos: TableStatus;
+  position_report: TableStatus;
+}
+
+/** One fixed-income holding from the position report (`FixedIncomeItem`). */
+export interface FixedIncomeItem {
+  product: string;
+  /** `tesouro` or `renda_fixa`. */
+  category: string;
+  value: number;
+}
+
+/** A ticker whose traded quantity disagrees with B3's (`Divergence`). */
+export interface Divergence {
+  ticker: string;
+  traded_quantity: number;
+  reported_quantity: number;
+  difference: number;
+  reported_value: number;
+  on_loan: number;
+}
+
+/** `GET /api/portfolio/reconciliation` (`ReconciliationView`). */
+export interface ReconciliationView {
+  /** Last day of the reported month (ISO), or `null` if no report was imported. */
+  reference_date?: string | null;
+  reported_total: number;
+  fixed_income_total: number;
+  fixed_income: FixedIncomeItem[];
+  divergences: Divergence[];
 }
 
 /** Result of a single `POST /api/import/{kind}` upload (`ImportSummary`). */

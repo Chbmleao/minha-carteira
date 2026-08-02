@@ -1,10 +1,15 @@
 import { Link } from "react-router-dom";
 
 import { extractErrorMessage } from "../api/client";
-import { usePositions, useRefreshQuotes } from "../api/hooks";
+import {
+  usePositions,
+  useReconciliation,
+  useRefreshQuotes,
+} from "../api/hooks";
 import { Card } from "../components/Card";
 import { DashboardAllocationDonut } from "../components/DashboardAllocationDonut";
 import { DashboardPositionsTable } from "../components/DashboardPositionsTable";
+import { DashboardReconciliation } from "../components/DashboardReconciliation";
 import { EmptyState } from "../components/EmptyState";
 import { ErrorBanner } from "../components/ErrorBanner";
 import { LoadingSpinner } from "../components/LoadingSpinner";
@@ -30,6 +35,7 @@ function TileSkeleton() {
  */
 export function DashboardPage() {
   const positions = usePositions();
+  const reconciliation = useReconciliation();
   const refresh = useRefreshQuotes();
   const { notify } = useToast();
 
@@ -176,6 +182,9 @@ export function DashboardPage() {
           >
             <DashboardPositionsTable positions={data.positions} />
           </Card>
+          {reconciliation.data != null && (
+            <DashboardReconciliation data={reconciliation.data} />
+          )}
         </div>
       )}
     </div>

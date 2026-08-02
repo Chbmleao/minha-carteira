@@ -35,7 +35,7 @@ function B3Item({ children }: { children: ReactNode }) {
   );
 }
 
-/** The three uploadable B3 exports, in the order they appear on the page. */
+/** The uploadable B3 exports, in the order they appear on the page. */
 const UPLOADS: {
   kind: ImportKind;
   title: string;
@@ -138,6 +138,35 @@ const UPLOADS: {
     ),
     statusKey: "proventos",
   },
+  {
+    kind: "posicao",
+    title: "Relatório Consolidado",
+    sheet: "Posição - *",
+    description:
+      "Posição real na custódia, incluindo renda fixa e ações alugadas. É o que reconcilia a carteira com a B3.",
+    b3Path: "Relatórios › Relatório Consolidado › Mensal",
+    b3Steps: [
+      <>
+        No menu lateral, abra <B3Item>Relatórios</B3Item> e fique na aba{" "}
+        <B3Item>Relatório Consolidado</B3Item>.
+      </>,
+      <>
+        Escolha <B3Item>Mensal</B3Item> e selecione mês e ano. O mês corrente só
+        fica disponível alguns dias depois de fechado.
+      </>,
+      <>
+        Marque <B3Item>Arquivo em Excel</B3Item> e clique em{" "}
+        <B3Item>Baixar relatório</B3Item>.
+      </>,
+    ],
+    b3Warning: (
+      <>
+        Envie com o nome original da B3: o mês de referência é lido do nome do
+        arquivo. Cada mês é guardado separadamente, então dá para subir vários.
+      </>
+    ),
+    statusKey: "position_report",
+  },
 ];
 
 const ORIGIN_FILTERS: { value: TradeOrigin; label: string }[] = [
@@ -228,7 +257,7 @@ export function ImportPage() {
           />
         )}
 
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
           {UPLOADS.map((upload) => (
             <ImportPageUploadCard
               key={upload.kind}
