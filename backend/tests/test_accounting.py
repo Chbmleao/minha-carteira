@@ -107,6 +107,41 @@ def test_build_assets_matches_legacy_core(db: Session):
     assert sorted(map(_fingerprint, imported)) == sorted(map(_fingerprint, raw))
 
 
+def test_fractional_lot_becomes_a_single_line_with_weighted_price():
+    """SOJA3 + SOJA3F is one asset, so its proventos are not counted twice."""
+    df = pd.DataFrame(
+        [
+            {
+                "Código de Negociação": "SOJA3",
+                "Instituição": "CORRETORA",
+                "Quantidade (Líquida)": 300,
+                "Preço Médio (Compra)": 6.66,
+            },
+            {
+                "Código de Negociação": "SOJA3F",
+                "Instituição": "CORRETORA",
+                "Quantidade (Líquida)": 421,
+                "Preço Médio (Compra)": 9.99,
+            },
+        ]
+    )
+    earnings = {
+        "SOJA3": {
+            "Juros Sobre Capital Próprio": 20.22,
+            "Dividendo": 0,
+            "Rendimento": 0,
+        }
+    }
+
+    assets = core.get_assets_and_rights(df, earnings, {})
+
+    assert len(assets) == 1
+    assert assets[0]["Situação final"] == pytest.approx(300 * 6.66 + 421 * 9.99)
+    assert assets[0]["Juros Sobre Capital Próprio"] == pytest.approx(20.22)
+    # Weighted average, not the mean of the two quoted prices.
+    assert "8.60" in assets[0]["Discriminação"]
+
+
 def test_assets_have_core_columns(db: Session):
     assets = service.build_assets(db)
     assert assets, "expected at least one asset from the sample data"

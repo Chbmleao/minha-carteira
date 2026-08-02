@@ -119,19 +119,39 @@ def get_earnings(df):
     return earnings_per_product
 
 
-def get_assets_and_rights(df, earnings_per_product, products_info):
-    assets_and_rights = []
+def consolidate_by_product(df):
+    """Agrupa as linhas do resumo por ativo, somando o fracionário ao lote padrão.
+
+    A B3 exporta SOJA3 e SOJA3F em linhas separadas. Sem agrupar, o ativo entra
+    duas vezes na ficha e os proventos do ticker são somados em cada uma delas.
+    O preço médio das linhas agrupadas é ponderado pela quantidade.
+    """
+    consolidated = {}
     for _, row in df.iterrows():
         product = row["Código de Negociação"]
         if product.endswith("F"):
             product = product[:-1]
 
-        institution = row["Instituição"]
-        curr_quantity = row["Quantidade (Líquida)"]
-        price_bought = row["Preço Médio (Compra)"]
-        aquisition_value = curr_quantity * price_bought
-        if curr_quantity <= 0:
+        quantity = row["Quantidade (Líquida)"]
+        if quantity <= 0:
             continue
+
+        entry = consolidated.setdefault(
+            product,
+            {"institution": row["Instituição"], "quantity": 0, "aquisition_value": 0},
+        )
+        entry["quantity"] += quantity
+        entry["aquisition_value"] += quantity * row["Preço Médio (Compra)"]
+
+    return consolidated
+
+
+def get_assets_and_rights(df, earnings_per_product, products_info):
+    assets_and_rights = []
+    for product, entry in consolidate_by_product(df).items():
+        institution = entry["institution"]
+        aquisition_value = entry["aquisition_value"]
+        price_bought = aquisition_value / entry["quantity"]
 
         interest, dividend, earnings = 0, 0, 0
         if product in earnings_per_product:
