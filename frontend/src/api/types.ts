@@ -221,11 +221,15 @@ export interface CnpjOverrideResult {
 /** The `{kind}` path segment accepted by `POST /api/import/{kind}`. */
 export type ImportKind = "positions" | "transactions" | "proventos";
 
-/** Row count + latest import timestamp for one ingested table (`TableStatus`). */
+/** Row count, last import and covered period for one ingested table (`TableStatus`). */
 export interface TableStatus {
   rows: number;
   /** ISO datetime, or `null` if never imported. */
   last_imported_at?: string | null;
+  /** Oldest stored event date (ISO), or `null` when the table is empty. */
+  coverage_start?: string | null;
+  /** Newest stored event date (ISO), or `null` when the table is empty. */
+  coverage_end?: string | null;
 }
 
 /** What data is currently loaded — `GET /api/imports/status` (`ImportStatus`). */

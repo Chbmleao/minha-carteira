@@ -6,7 +6,7 @@ either dicts or ORM objects.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 
 from app.schemas import APIModel
 
@@ -21,10 +21,14 @@ class ImportSummary(APIModel):
 
 
 class TableStatus(APIModel):
-    """Row count + latest import timestamp for one ingested table."""
+    """Row count, latest import timestamp and covered period for one table."""
 
     rows: int
     last_imported_at: datetime | None = None
+    # Oldest and newest event date currently stored. Since imports replace only the
+    # window they cover, this is what tells the user how much history is loaded.
+    coverage_start: date | None = None
+    coverage_end: date | None = None
 
 
 class ImportStatus(APIModel):

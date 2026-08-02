@@ -414,10 +414,27 @@ def test_reimport_preserves_manual_rows(db):
     )
     db.commit()
 
-    # A re-import replaces only origin='import' rows.
-    ingestion_service._replace_transactions(db, [], filename="negociacao.xlsx")
+    # A re-import covering that date replaces only origin='import' rows.
+    ingestion_service._replace_transactions(
+        db,
+        [
+            {
+                "trade_date": date(2025, 1, 1),
+                "ticker": "NEW3",
+                "market": "a_vista",
+                "side": "buy",
+                "quantity": Decimal("1"),
+                "price": Decimal("1"),
+                "value": Decimal("1"),
+                "institution": None,
+            }
+        ],
+        filename="negociacao.xlsx",
+    )
     db.commit()
 
-    remaining = db.scalars(select(Transaction)).all()
-    assert [t.origin for t in remaining] == ["manual"]
-    assert remaining[0].ticker == "ITSA4"
+    remaining = sorted(db.scalars(select(Transaction)).all(), key=lambda t: t.ticker)
+    assert [(t.ticker, t.origin) for t in remaining] == [
+        ("ITSA4", "manual"),
+        ("NEW3", "import"),
+    ]

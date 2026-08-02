@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import clsx from "clsx";
 
 import { extractErrorMessage } from "../api/client";
@@ -17,6 +17,12 @@ interface ImportPageUploadCardProps {
   sheet: string;
   /** One-line explanation of what the file feeds. */
   description: string;
+  /** Menu path in the B3 portal, shown as the summary of the how-to block. */
+  b3Path: string;
+  /** Ordered steps to download this export from the B3 portal. */
+  b3Steps: ReactNode[];
+  /** Optional caveat shown below the steps. */
+  b3Warning?: ReactNode;
   /** Current row-count / last-imported status for this table. */
   status?: TableStatus;
   /** True while the import-status query is still loading. */
@@ -32,6 +38,9 @@ export function ImportPageUploadCard({
   title,
   sheet,
   description,
+  b3Path,
+  b3Steps,
+  b3Warning,
   status,
   statusLoading,
 }: ImportPageUploadCardProps) {
@@ -42,6 +51,8 @@ export function ImportPageUploadCard({
 
   const rows = status?.rows ?? 0;
   const lastImportedAt = status?.last_imported_at ?? null;
+  const coverageStart = status?.coverage_start ?? null;
+  const coverageEnd = status?.coverage_end ?? null;
   const loaded = rows > 0;
 
   const handleSubmit = () => {
@@ -86,6 +97,33 @@ export function ImportPageUploadCard({
           <code className="font-mono">.xlsx</code>
         </p>
 
+        <details className="group rounded-lg border border-neutral-200 bg-neutral-50 text-xs dark:border-neutral-800 dark:bg-neutral-950/40">
+          <summary className="flex cursor-pointer list-none items-center gap-1.5 px-3 py-2 font-medium text-neutral-600 hover:text-brand-600 dark:text-neutral-300 dark:hover:text-brand-300">
+            <span
+              aria-hidden
+              className="transition-transform group-open:rotate-90"
+            >
+              ▸
+            </span>
+            Como obter na B3
+          </summary>
+          <div className="space-y-2 border-t border-neutral-200 px-3 py-2.5 text-neutral-600 dark:border-neutral-800 dark:text-neutral-300">
+            <p className="font-medium text-neutral-500 dark:text-neutral-400">
+              {b3Path}
+            </p>
+            <ol className="list-decimal space-y-1 pl-4 leading-relaxed marker:text-neutral-400">
+              {b3Steps.map((step, i) => (
+                <li key={i}>{step}</li>
+              ))}
+            </ol>
+            {b3Warning && (
+              <p className="rounded-md bg-amber-100 px-2 py-1.5 text-amber-800 dark:bg-amber-950/50 dark:text-amber-200">
+                {b3Warning}
+              </p>
+            )}
+          </div>
+        </details>
+
         <label
           className={clsx(
             "flex cursor-pointer items-center gap-2 rounded-lg border border-dashed px-3 py-2 text-sm transition-colors",
@@ -122,6 +160,13 @@ export function ImportPageUploadCard({
                   {rows.toLocaleString("pt-BR")}
                 </span>{" "}
                 linha(s)
+                {coverageStart && coverageEnd && (
+                  <>
+                    {" "}
+                    · cobrindo {formatDate(coverageStart)} a{" "}
+                    {formatDate(coverageEnd)}
+                  </>
+                )}
                 {lastImportedAt && (
                   <> · atualizado em {formatDate(lastImportedAt)}</>
                 )}

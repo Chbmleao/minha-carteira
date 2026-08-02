@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import clsx from "clsx";
 import { useQueryClient } from "@tanstack/react-query";
 
@@ -24,12 +24,26 @@ import { useToast } from "../lib/toast";
 
 const TICKER_DATALIST_ID = "import-page-ticker-options";
 
+const B3_PORTAL_URL = "https://www.investidor.b3.com.br";
+
+/** Highlights a literal label from the B3 portal inside the how-to steps. */
+function B3Item({ children }: { children: ReactNode }) {
+  return (
+    <span className="font-medium text-neutral-700 dark:text-neutral-100">
+      {children}
+    </span>
+  );
+}
+
 /** The three uploadable B3 exports, in the order they appear on the page. */
 const UPLOADS: {
   kind: ImportKind;
   title: string;
   sheet: string;
   description: string;
+  b3Path: string;
+  b3Steps: ReactNode[];
+  b3Warning?: ReactNode;
   statusKey: keyof ImportStatus;
 }[] = [
   {
@@ -38,6 +52,34 @@ const UPLOADS: {
     sheet: "Negociação - Resumo",
     description:
       "Posição e preço médio por ativo. É a base autoritativa sobre a qual as operações manuais se somam.",
+    b3Path: "Extratos › Negociação › Ver resumo",
+    b3Steps: [
+      <>
+        No menu lateral, abra <B3Item>Extratos</B3Item> e escolha a aba{" "}
+        <B3Item>Negociação</B3Item>.
+      </>,
+      <>
+        Clique no botão flutuante <B3Item>Ver resumo</B3Item>, no canto inferior
+        esquerdo. A tabela passa a mostrar{" "}
+        <span className="italic">Resumo dos negócios no período</span>, uma linha
+        por ativo.
+      </>,
+      <>
+        Em <B3Item>Filtrar</B3Item>, defina a data inicial na sua primeira
+        compra e a data final em 31/12 do ano-base.
+      </>,
+      <>
+        Clique em <B3Item>Baixar</B3Item> e escolha{" "}
+        <span className="italic">Arquivo em Excel para ser importado em planilhas</span>.
+      </>,
+    ],
+    b3Warning: (
+      <>
+        O período importa: o <span className="font-medium">Preço Médio (Compra)</span>{" "}
+        é a média apenas do intervalo exportado. Se começar depois da primeira
+        compra, o custo de aquisição sai errado.
+      </>
+    ),
     statusKey: "position_summary",
   },
   {
@@ -46,6 +88,22 @@ const UPLOADS: {
     sheet: "Negociação",
     description:
       "Todas as compras e vendas, operação a operação. Base da série de evolução do patrimônio.",
+    b3Path: "Extratos › Negociação",
+    b3Steps: [
+      <>
+        Mesma tela do resumo, mas na visão detalhada. Se o botão flutuante
+        estiver como <B3Item>Ver detalhe</B3Item>, clique nele para voltar à
+        lista operação a operação.
+      </>,
+      <>
+        Em <B3Item>Filtrar</B3Item>, use o período mais longo possível: a
+        evolução do patrimônio só cobre o intervalo exportado.
+      </>,
+      <>
+        Clique em <B3Item>Baixar</B3Item> e escolha{" "}
+        <span className="italic">Arquivo em Excel para ser importado em planilhas</span>.
+      </>,
+    ],
     statusKey: "transactions",
   },
   {
@@ -53,7 +111,31 @@ const UPLOADS: {
     title: "Proventos Recebidos",
     sheet: "Proventos Recebidos",
     description:
-      "Dividendos, JCP e rendimentos recebidos — usados no total de proventos e na apuração.",
+      "Dividendos, JCP e rendimentos recebidos, usados no total de proventos e na apuração.",
+    b3Path: "Proventos › Recebidos",
+    b3Steps: [
+      <>
+        No menu lateral, abra <B3Item>Proventos</B3Item> e escolha a aba{" "}
+        <B3Item>Recebidos</B3Item> (não a Visão geral, que não exporta).
+      </>,
+      <>
+        Em <B3Item>Filtrar</B3Item>, defina o período (no máximo 12 meses, o
+        portal recusa intervalos maiores) e deixe{" "}
+        <B3Item>Tipo de evento</B3Item> com todos marcados.
+      </>,
+      <>
+        Clique em <B3Item>Baixar</B3Item> e escolha{" "}
+        <span className="italic">Arquivo em Excel para ser importado em planilhas</span>.
+      </>,
+    ],
+    b3Warning: (
+      <>
+        Suba um arquivo por ano (01/01 a 31/12): cada importação substitui só o
+        período que o arquivo cobre, então os anos se acumulam e depois basta
+        reexportar o ano corrente. Só Rendimento, Dividendo e JCP entram na
+        apuração de Bens e Direitos.
+      </>
+    ),
     statusKey: "proventos",
   },
 ];
@@ -115,10 +197,26 @@ export function ImportPage() {
             Extratos da B3
           </h2>
           <p className="mt-0.5 text-sm text-neutral-500 dark:text-neutral-400">
-            Baixe os relatórios no portal da B3 (formato{" "}
-            <code className="font-mono">.xlsx</code>) e envie cada um abaixo.
-            Reimportar substitui apenas os dados importados — suas operações
-            manuais são sempre preservadas.
+            Baixe os relatórios na{" "}
+            <a
+              href={B3_PORTAL_URL}
+              target="_blank"
+              rel="noreferrer"
+              className="font-medium text-brand-600 underline underline-offset-2 hover:text-brand-700 dark:text-brand-300 dark:hover:text-brand-200"
+            >
+              Área do Investidor da B3
+            </a>{" "}
+            (formato <code className="font-mono">.xlsx</code>) e envie cada um
+            abaixo. Cada cartão traz o caminho exato no portal em{" "}
+            <span className="font-medium">Como obter na B3</span>. Nos extratos
+            com data, reimportar substitui apenas o período que o arquivo cobre,
+            então dá para subir um ano de cada vez; suas operações manuais são
+            sempre preservadas.
+          </p>
+          <p className="mt-2 text-xs text-neutral-400 dark:text-neutral-500">
+            Vale para os três: o arquivo baixado respeita o período e os filtros
+            ativos na tela, e o portal só disponibiliza dados a partir de
+            01/11/2019.
           </p>
         </div>
 
@@ -138,6 +236,9 @@ export function ImportPage() {
               title={upload.title}
               sheet={upload.sheet}
               description={upload.description}
+              b3Path={upload.b3Path}
+              b3Steps={upload.b3Steps}
+              b3Warning={upload.b3Warning}
               status={importStatus.data?.[upload.statusKey]}
               statusLoading={importStatus.isLoading}
             />

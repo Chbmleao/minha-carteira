@@ -192,6 +192,105 @@ def test_import_proventos(db):
     assert _count(db, Provento) == 112
 
 
+def _proventos_xlsx(rows: list[tuple[str, str, float]]) -> bytes:
+    """Build a minimal Proventos Recebidos workbook from ``(produto, pagamento, valor)``."""
+    buf = io.BytesIO()
+    pd.DataFrame(
+        [
+            {
+                "Produto": produto,
+                "Pagamento": pagamento,
+                "Tipo de Evento": "Dividendo",
+                "Instituição": "CORRETORA",
+                "Quantidade": 10,
+                "Preço unitário": 1,
+                "Valor líquido": valor,
+            }
+            for produto, pagamento, valor in rows
+        ]
+    ).to_excel(buf, index=False)
+    return buf.getvalue()
+
+
+def test_import_proventos_keeps_periods_outside_the_uploaded_window(db):
+    """The B3 export caps at 12 months, so years must accumulate across uploads."""
+    service.import_file(
+        db, "proventos", _proventos_xlsx([("ITSA4", "01/03/2024", 10.0)]), "2024.xlsx"
+    )
+    service.import_file(
+        db, "proventos", _proventos_xlsx([("ITSA4", "01/03/2025", 20.0)]), "2025.xlsx"
+    )
+
+    assert _count(db, Provento) == 2
+    stored = sorted(db.execute(select(Provento.pay_date)).scalars().all())
+    assert stored == [date(2024, 3, 1), date(2025, 3, 1)]
+
+
+def test_reimporting_the_same_period_replaces_it_without_duplicating(db):
+    service.import_file(
+        db,
+        "proventos",
+        _proventos_xlsx([("ITSA4", "01/03/2025", 10.0), ("CMIG4", "20/06/2025", 5.0)]),
+        "2025.xlsx",
+    )
+    # Same window, corrected values: the old rows for that window must be gone.
+    service.import_file(
+        db,
+        "proventos",
+        _proventos_xlsx([("ITSA4", "01/03/2025", 99.0), ("CMIG4", "20/06/2025", 5.0)]),
+        "2025.xlsx",
+    )
+
+    assert _count(db, Provento) == 2
+    itsa = db.execute(
+        select(Provento).where(Provento.ticker == "ITSA4")
+    ).scalars().one()
+    assert float(itsa.net_value) == 99.0
+
+
+def test_import_transactions_keeps_periods_outside_the_uploaded_window(db):
+    db.add(
+        Transaction(
+            trade_date=date(2026, 3, 10),
+            ticker="PETR4",
+            market="a_vista",
+            side="buy",
+            quantity=10,
+            price=30,
+            value=300,
+            origin="import",
+        )
+    )
+    db.commit()
+
+    # The real sample stops in 2025, so the 2026 row is outside its window.
+    service.import_file(db, "transactions", _sample_bytes(HISTORICO_GLOB), "hist.xlsx")
+    assert _count(db, Transaction, Transaction.trade_date == date(2026, 3, 10)) == 1
+
+
+def test_import_with_no_usable_dates_does_not_wipe_stored_rows(db):
+    service.import_file(
+        db, "proventos", _proventos_xlsx([("ITSA4", "01/03/2025", 10.0)]), "2025.xlsx"
+    )
+    # Every row unusable (no Produto) -> empty window -> nothing to replace.
+    service.import_file(
+        db, "proventos", _proventos_xlsx([("", "01/03/2024", 1.0)]), "empty.xlsx"
+    )
+    assert _count(db, Provento) == 1
+
+
+def test_import_status_reports_covered_period(db):
+    service.import_file(
+        db,
+        "proventos",
+        _proventos_xlsx([("ITSA4", "01/03/2024", 10.0), ("CMIG4", "20/06/2025", 5.0)]),
+        "hist.xlsx",
+    )
+    status = service.import_status(db)["proventos"]
+    assert status["coverage_start"] == date(2024, 3, 1)
+    assert status["coverage_end"] == date(2025, 6, 20)
+
+
 def test_bad_file_raises_value_error_and_leaves_db_untouched(db):
     bad = io.BytesIO()
     pd.DataFrame({"WrongColumn": [1, 2]}).to_excel(bad, index=False)
