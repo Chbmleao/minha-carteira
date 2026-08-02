@@ -120,6 +120,8 @@ class PositionReport(Base):
     quantity: Mapped[Decimal | None] = mapped_column(Numeric(18, 8), nullable=True)
     price: Mapped[Decimal | None] = mapped_column(Numeric(18, 6), nullable=True)
     value: Mapped[Decimal] = mapped_column(Numeric(18, 2), nullable=False)
+    # "Valor Aplicado", present only on the Tesouro Direto sheet.
+    cost: Mapped[Decimal | None] = mapped_column(Numeric(18, 2), nullable=True)
     source_file: Mapped[str | None] = mapped_column(String, nullable=True)
     imported_at: Mapped[_datetime] = mapped_column(
         DateTime, nullable=False, default=_utcnow, server_default=func.now()

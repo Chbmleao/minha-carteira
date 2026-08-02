@@ -116,6 +116,7 @@ def parse_position_report(file_or_path, filename: str | None = None):
                     "quantity": parse_br_number(row.get("Quantidade")),
                     "price": parse_br_number(row.get("Preço de Fechamento")),
                     "value": round(value, 2),
+                    "cost": parse_br_number(row.get("Valor Aplicado")),
                 }
             )
 

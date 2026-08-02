@@ -38,8 +38,8 @@ export function DashboardReconciliation({ data }: DashboardReconciliationProps) 
           }
         >
           <p className="mb-3 text-sm text-neutral-500 dark:text-neutral-400">
-            Não aparece no Resumo de Negociação, então não entra nos totais
-            acima. Valor total:{" "}
+            Só existe no relatório de posição, e já está somada no valor total
+            acima. Detalhe por título:{" "}
             <span className="font-semibold text-neutral-800 dark:text-neutral-100">
               {formatBRL(fixed_income_total)}
             </span>

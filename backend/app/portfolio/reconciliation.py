@@ -23,7 +23,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models import PositionReport
-from app.portfolio.positions import build_positions
+from app.portfolio.positions import traded_quantities
 
 _ZERO = Decimal("0")
 
@@ -76,13 +76,12 @@ def build_reconciliation(db: Session, quote_service=None) -> dict:
                 }
             )
 
-    traded = {p.ticker: p for p in build_positions(db, quote_service).positions}
+    traded = traded_quantities(db)
 
     divergences = []
     for ticker in sorted(set(traded) | set(reported)):
-        position = traded.get(ticker)
         entry = reported.get(ticker)
-        traded_qty = float(position.quantity) if position else 0.0
+        traded_qty = float(traded.get(ticker, _ZERO))
         reported_qty = float(entry["quantity"]) if entry else 0.0
         if abs(traded_qty - reported_qty) < 1e-6:
             continue

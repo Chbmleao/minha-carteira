@@ -188,7 +188,16 @@ export function DashboardPositionsTable({
                   {formatBRL(position.avg_price)}
                 </td>
                 <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums text-neutral-700 dark:text-neutral-200">
-                  {formatBRL(position.invested)}
+                  {position.cost_basis_missing ? (
+                    <span
+                      title="Ativo veio de evento corporativo (conversão, incorporação). O custo de aquisição não está no Resumo de Negociação."
+                      className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-800 dark:bg-amber-900/60 dark:text-amber-200"
+                    >
+                      <span aria-hidden>⚠</span> Sem custo
+                    </span>
+                  ) : (
+                    formatBRL(position.invested)
+                  )}
                 </td>
                 <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums text-neutral-700 dark:text-neutral-200">
                   <div className="flex flex-col items-end">

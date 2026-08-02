@@ -58,6 +58,8 @@ export interface Position {
   proventos_total: number;
   /** `true` when the price behind this row is stale. */
   stale: boolean;
+  /** `true` when no summary row backs this ticker, so cost and P/L are unknown. */
+  cost_basis_missing?: boolean;
 }
 
 /** Aggregated market value + weight for one asset class (`ClassAllocation`). */

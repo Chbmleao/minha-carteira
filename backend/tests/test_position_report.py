@@ -174,3 +174,88 @@ def test_lent_shares_count_towards_the_reported_quantity(db):
     assert suzb3["on_loan"] == 68
     # Nothing was traded into the app, so the whole reported amount is the gap.
     assert suzb3["traded_quantity"] == 0
+
+
+def _summary_row(ticker: str, qty: float, avg: float):
+    from app.models import PositionSummary
+
+    return PositionSummary(
+        ticker=ticker,
+        qty_net=qty,
+        avg_price_buy=avg,
+        period_end=date(2026, 6, 30),
+    )
+
+
+def test_report_quantity_supersedes_the_traded_one_keeping_the_cost_paid(db):
+    """A bonificação adds shares without cost, so the average price must drop."""
+    db.add(_summary_row("SOJA3", 100, 10))  # R$ 1000 actually paid
+    db.commit()
+    content = _workbook(
+        {
+            "Posição - Ações": _acoes(
+                [{"Produto": "SOJA3 - BOA SAFRA", "Quantidade": 125, "Valor Atualizado": 1500}]
+            )
+        }
+    )
+    service.import_file(db, "posicao", content, FILENAME)
+
+    from app.portfolio.positions import build_positions
+
+    view = build_positions(db, quote_service=_NoQuotes())
+    soja = next(p for p in view.positions if p.ticker == "SOJA3")
+    assert soja.quantity == 125
+    assert soja.invested == 1000.0
+    assert soja.avg_price == pytest.approx(8.0)
+    assert soja.cost_basis_missing is False
+
+
+def test_ticker_only_in_the_report_is_flagged_as_missing_cost(db):
+    content = _workbook(
+        {
+            "Posição - BDR": _acoes(
+                [{"Produto": "M1TA34 - META", "Quantidade": 4, "Valor Atualizado": 413.92}]
+            )
+        }
+    )
+    service.import_file(db, "posicao", content, FILENAME)
+
+    from app.portfolio.positions import build_positions
+
+    view = build_positions(db, quote_service=_NoQuotes())
+    meta = next(p for p in view.positions if p.ticker == "M1TA34")
+    assert meta.cost_basis_missing is True
+    assert meta.invested == 0.0
+
+
+def test_fixed_income_lands_in_the_totals_and_its_own_class(db):
+    tesouro = pd.DataFrame(
+        [
+            {
+                "Produto": "Tesouro Selic 2031",
+                "Quantidade": 0.25,
+                "Valor Aplicado": 4000,
+                "Valor Atualizado": 4814.71,
+            }
+        ]
+    )
+    service.import_file(
+        db, "posicao", _workbook({"Posição - Tesouro Direto": tesouro}), FILENAME
+    )
+
+    from app.portfolio.positions import build_positions
+
+    view = build_positions(db, quote_service=_NoQuotes())
+    assert view.totals.market_value == pytest.approx(4814.71)
+    # Valor Aplicado is the real cost, so the gain is not invented.
+    assert view.totals.invested == pytest.approx(4000)
+    assert [a.asset_class for a in view.allocation_by_class] == ["Tesouro Direto"]
+    # Fixed income has no ticker, so it never becomes a position row.
+    assert view.positions == []
+
+
+class _NoQuotes:
+    """Quote service stub: forces the report's own close to be used."""
+
+    def latest(self, tickers):
+        return {}
