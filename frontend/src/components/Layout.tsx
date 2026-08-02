@@ -14,14 +14,14 @@ interface NavItem {
 }
 
 const NAV_ITEMS: NavItem[] = [
-  { to: "/", label: "Dashboard", icon: "📊", end: true },
-  { to: "/evolution", label: "Evolution", icon: "📈" },
-  { to: "/rebalance", label: "Rebalance", icon: "⚖️" },
-  { to: "/accounting", label: "Accounting", icon: "🧾" },
-  { to: "/import", label: "Import", icon: "📥" },
+  { to: "/", label: "Painel", icon: "📊", end: true },
+  { to: "/evolution", label: "Evolução", icon: "📈" },
+  { to: "/rebalance", label: "Rebalanceamento", icon: "⚖️" },
+  { to: "/accounting", label: "Bens e Direitos", icon: "🧾" },
+  { to: "/import", label: "Importar", icon: "📥" },
 ];
 
-/** App shell: sidebar nav + header (as-of date + global "Refresh quotes"). */
+/** App shell: sidebar nav + header (as-of date + global "Atualizar cotações"). */
 export function Layout() {
   const positions = usePositions();
   const refresh = useRefreshQuotes();
@@ -32,7 +32,7 @@ export function Layout() {
   const handleRefresh = () => {
     refresh.mutate(undefined, {
       onSuccess: (result) =>
-        notify(`Refreshed ${result.updated} quotes`, "success"),
+        notify(`${result.updated} cotações atualizadas`, "success"),
     });
   };
 
@@ -45,7 +45,7 @@ export function Layout() {
             <span className="text-xl" aria-hidden>
               💹
             </span>
-            <span className="text-sm font-semibold">Invest Dashboard</span>
+            <span className="text-sm font-semibold">Minha Carteira</span>
           </div>
           <nav className="flex flex-col gap-1">
             {NAV_ITEMS.map((item) => (
@@ -73,7 +73,7 @@ export function Layout() {
         <div className="flex min-w-0 flex-1 flex-col">
           <header className="sticky top-0 z-10 flex items-center justify-between gap-3 border-b border-neutral-200 bg-neutral-50/80 px-4 py-3 backdrop-blur dark:border-neutral-800 dark:bg-neutral-950/80">
             <div>
-              <p className="text-xs text-neutral-500 dark:text-neutral-400">As of</p>
+              <p className="text-xs text-neutral-500 dark:text-neutral-400">Cotações de</p>
               <p className="text-sm font-medium tabular-nums">
                 {asOf ? formatDate(asOf) : "—"}
               </p>
@@ -89,7 +89,7 @@ export function Layout() {
               ) : (
                 <span aria-hidden>↻</span>
               )}
-              Refresh quotes
+              Atualizar cotações
             </button>
           </header>
 

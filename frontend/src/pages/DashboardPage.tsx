@@ -36,7 +36,7 @@ export function DashboardPage() {
   const handleRefresh = () => {
     refresh.mutate(undefined, {
       onSuccess: (result) =>
-        notify(`Refreshed ${result.updated} quotes`, "success"),
+        notify(`${result.updated} cotações atualizadas`, "success"),
       // Errors are surfaced globally by the queryClient MutationCache.
     });
   };
@@ -53,19 +53,19 @@ export function DashboardPage() {
       ) : (
         <span aria-hidden>↻</span>
       )}
-      Refresh quotes
+      Atualizar cotações
     </button>
   );
 
   const data = positions.data;
   const asOfLabel =
-    data?.as_of != null ? `As of ${formatDate(data.as_of)}` : "No quotes yet";
+    data?.as_of != null ? `Cotações de ${formatDate(data.as_of)}` : "Sem cotações ainda";
 
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Dashboard"
-        description="Your holdings, allocation and unrealized result at a glance."
+        title="Painel"
+        description="Sua carteira, alocação e resultado não realizado num relance."
         actions={refreshButton}
       />
 
@@ -78,8 +78,8 @@ export function DashboardPage() {
             <TileSkeleton />
             <TileSkeleton />
           </div>
-          <Card title="Portfolio">
-            <LoadingSpinner label="Loading positions…" />
+          <Card title="Carteira">
+            <LoadingSpinner label="Carregando posições..." />
           </Card>
         </div>
       )}
@@ -96,14 +96,14 @@ export function DashboardPage() {
       {data != null && data.positions.length === 0 && (
         <EmptyState
           icon="📊"
-          title="No positions yet"
-          description="Import your B3 negotiation summary to see your holdings and allocation here."
+          title="Nenhuma posição ainda"
+          description="Importe o Resumo de Negociação da B3 para ver sua carteira e alocação aqui."
           action={
             <Link
               to="/import"
               className="inline-flex items-center gap-2 rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white shadow-sm transition-colors hover:bg-brand-700"
             >
-              Go to import
+              Ir para importação
             </Link>
           }
         />
@@ -115,19 +115,19 @@ export function DashboardPage() {
           {/* KPI row */}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <StatTile
-              label="Total value"
+              label="Valor total"
               value={formatBRL(data.totals.market_value)}
               hint={asOfLabel}
             />
             <StatTile
-              label="Invested"
+              label="Investido"
               value={formatBRL(data.totals.invested)}
               hint={`${data.positions.length} ${
-                data.positions.length === 1 ? "position" : "positions"
+                data.positions.length === 1 ? "ativo" : "ativos"
               }`}
             />
             <StatTile
-              label="Unrealized P/L"
+              label="Resultado não realizado"
               value={
                 <span
                   className={
@@ -145,12 +145,12 @@ export function DashboardPage() {
             <StatTile
               label="Proventos"
               value={formatBRL(data.totals.proventos)}
-              hint="Dividends & JCP received"
+              hint="Recebido dos ativos em carteira"
             />
           </div>
 
           {/* Allocation donut */}
-          <Card title="Allocation by asset class">
+          <Card title="Alocação por classe de ativo">
             {data.allocation_by_class.length > 0 ? (
               <DashboardAllocationDonut
                 allocation={data.allocation_by_class}
@@ -158,18 +158,18 @@ export function DashboardPage() {
               />
             ) : (
               <p className="text-sm text-neutral-500 dark:text-neutral-400">
-                No allocation data available.
+                Sem dados de alocação.
               </p>
             )}
           </Card>
 
           {/* Positions table */}
           <Card
-            title="Positions"
+            title="Posições"
             action={
               <span className="text-xs text-neutral-500 dark:text-neutral-400">
                 {data.positions.length}{" "}
-                {data.positions.length === 1 ? "holding" : "holdings"}
+                {data.positions.length === 1 ? "ativo" : "ativos"}
               </span>
             }
             flush

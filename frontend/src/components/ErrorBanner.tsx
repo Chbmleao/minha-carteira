@@ -9,7 +9,7 @@ interface ErrorBannerProps {
 
 /** Inline error surface for failed data loads. */
 export function ErrorBanner({
-  title = "Something went wrong",
+  title = "Algo deu errado",
   message,
   onRetry,
 }: ErrorBannerProps) {

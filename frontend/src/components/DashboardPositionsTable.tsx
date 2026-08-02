@@ -113,7 +113,7 @@ export function DashboardPositionsTable({
         <thead>
           <tr className="border-b border-neutral-200 text-xs dark:border-neutral-800">
             <SortHeader
-              label="Ticker"
+              label="Ativo"
               columnKey="ticker"
               align="left"
               active={sortKey === "ticker"}
@@ -121,36 +121,36 @@ export function DashboardPositionsTable({
               onSort={handleSort}
             />
             <th scope="col" className="whitespace-nowrap px-3 py-2 text-left font-medium text-neutral-500 dark:text-neutral-400">
-              Class
+              Classe
             </th>
             <th scope="col" className="whitespace-nowrap px-3 py-2 text-right font-medium text-neutral-500 dark:text-neutral-400">
-              Qty
+              Qtd
             </th>
             <th scope="col" className="whitespace-nowrap px-3 py-2 text-right font-medium text-neutral-500 dark:text-neutral-400">
-              Avg price
+              Preço médio
             </th>
             <th scope="col" className="whitespace-nowrap px-3 py-2 text-right font-medium text-neutral-500 dark:text-neutral-400">
-              Invested
+              Investido
             </th>
             <th scope="col" className="whitespace-nowrap px-3 py-2 text-right font-medium text-neutral-500 dark:text-neutral-400">
-              Price
+              Cotação
             </th>
             <SortHeader
-              label="Market value"
+              label="Valor de mercado"
               columnKey="market_value"
               active={sortKey === "market_value"}
               dir={sortDir}
               onSort={handleSort}
             />
             <SortHeader
-              label="P/L"
+              label="Resultado"
               columnKey="pnl"
               active={sortKey === "pnl"}
               dir={sortDir}
               onSort={handleSort}
             />
             <SortHeader
-              label="Weight"
+              label="Peso"
               columnKey="weight_pct"
               active={sortKey === "weight_pct"}
               dir={sortDir}
@@ -195,7 +195,7 @@ export function DashboardPositionsTable({
                     <span>{formatBRL(position.price)}</span>
                     {position.stale ? (
                       <span className="mt-0.5 inline-flex items-center gap-1 rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-800 dark:bg-amber-900/60 dark:text-amber-200">
-                        <span aria-hidden>⚠</span> Stale
+                        <span aria-hidden>⚠</span> Sem cotação
                       </span>
                     ) : (
                       position.price_date != null && (

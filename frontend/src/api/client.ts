@@ -30,12 +30,12 @@ export function extractErrorMessage(error: unknown): string {
       if (typeof data.detail === "string") return data.detail;
     }
     if (error.code === "ERR_NETWORK") {
-      return "Cannot reach the API — is the backend running?";
+      return "Não foi possível falar com a API. O backend está rodando?";
     }
     return error.message;
   }
   if (error instanceof Error) return error.message;
-  return "Unexpected error";
+  return "Erro inesperado";
 }
 
 // Central error handling: every rejected request is re-thrown as a plain Error
