@@ -125,61 +125,83 @@ export interface EvolutionParams {
   to?: string;
 }
 
-/* ── Rebalancing (RebalancePlan) ─────────────────────────────────────────── */
+/* ── Target allocation (TargetsView / AllocationPlan) ────────────────────── */
 
-/** One line of the rebalancing plan (`RebalanceRow`). */
-export interface RebalanceRow {
+export type AllocationGroupKey = "renda_fixa" | "fii" | "exterior" | "acoes_br";
+
+/** A ticker, or a fixed-income indexer bucket such as `RF:IPCA`. */
+export type AllocationAssetKind = "ticker" | "bucket";
+
+export interface GroupTarget {
+  group: AllocationGroupKey;
+  label: string;
+  target_pct: number;
+}
+
+/** One asset on the Metas page; `target_pct` is its share of the group. */
+export interface AssetTarget {
   key: string;
-  kind: string;
+  label: string;
+  kind: AllocationAssetKind;
+  group: AllocationGroupKey;
+  target_pct: number;
+  current_value: number;
+  held: boolean;
+  /** False until a target row is saved for the asset ("Sem meta"). */
+  saved: boolean;
+}
+
+/** Payload for `GET/PUT /api/allocation/targets` (`TargetsView`). */
+export interface TargetsView {
+  groups: GroupTarget[];
+  assets: AssetTarget[];
+  unset_count: number;
+  warnings: string[];
+}
+
+/** Request body for `PUT /api/allocation/targets`; replaces every target. */
+export interface TargetsUpdate {
+  groups: { group: AllocationGroupKey; target_pct: number }[];
+  assets: { key: string; group: AllocationGroupKey; target_pct: number }[];
+}
+
+/** One asset row of the plan; `target_pct` is its share of the whole portfolio. */
+export interface PlanAsset {
+  key: string;
+  label: string;
+  kind: AllocationAssetKind;
+  held: boolean;
+  current_value: number;
   current_pct: number;
   target_pct: number;
-  drift_pct: number;
-  current_value: number;
-  target_value: number;
-  suggested_buy_amount: number;
-  suggested_buy_qty: number | null;
+  /** Negative when the asset is above its target. */
+  missing: number;
+  /** Null when no amount was given. */
+  amount: number | null;
+  quantity: number | null;
   price: number | null;
+  price_date: string | null;
+  stale: boolean;
 }
 
-/** Payload for `GET /api/portfolio/rebalance` (backend `RebalancePlan`). */
-export interface RebalanceView {
-  mode: string;
-  contribution: number;
-  total_market_value: number;
-  rows: RebalanceRow[];
-  leftover_cash: number;
-  warnings?: string[];
-}
-
-/* ── Targets (TargetsResponse / TargetsUpdate) ───────────────────────────── */
-
-/** One stored target — class- or ticker-level (`TargetItem`). */
-export interface TargetItem {
-  kind: string;
-  key: string;
+export interface PlanGroup {
+  group: AllocationGroupKey;
+  label: string;
   target_pct: number;
+  current_value: number;
+  current_pct: number;
+  missing: number;
+  amount: number | null;
+  assets: PlanAsset[];
 }
 
-/** Back-compat alias for the stored-target shape. */
-export type TargetAllocation = TargetItem;
-
-/** Payload for `GET /api/targets` (`TargetsResponse`). */
-export interface TargetsResponse {
-  class_targets: TargetItem[];
-  ticker_targets: TargetItem[];
-  warnings?: string[];
-}
-
-/** One target row in a `PUT /api/targets` body (`TargetInput`). */
-export interface TargetInput {
-  key: string;
-  target_pct: number;
-}
-
-/** Request body for `PUT /api/targets` — replaces all stored targets. */
-export interface TargetsUpdate {
-  class_targets?: TargetInput[];
-  ticker_targets?: TargetInput[];
+/** Payload for `GET /api/allocation/plan?amount=` (`AllocationPlan`). */
+export interface AllocationPlan {
+  reference_date: string | null;
+  total_value: number;
+  leftover: number;
+  groups: PlanGroup[];
+  warnings: string[];
 }
 
 /* ── Accounting — Bens e Direitos (BensEDireitosResponse) ────────────────── */

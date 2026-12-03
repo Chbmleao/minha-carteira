@@ -11,6 +11,7 @@ import {
 } from "./client";
 import type {
   AccountingView,
+  AllocationPlan,
   ClearSupersededResponse,
   CnpjOverrideIn,
   CnpjOverrideResult,
@@ -23,11 +24,10 @@ import type {
   JobsStatus,
   LatestQuotes,
   PortfolioView,
-  RebalanceView,
   RefreshResult,
   RunDailyResult,
-  TargetsResponse,
   TargetsUpdate,
+  TargetsView,
   Trade,
   TradeInput,
   TradeListResponse,
@@ -40,9 +40,9 @@ export const queryKeys = {
   health: ["health"] as const,
   positions: ["positions"] as const,
   evolution: ["evolution"] as const,
-  rebalance: (contribution?: number) =>
-    ["rebalance", contribution ?? 0] as const,
-  targets: ["targets"] as const,
+  allocationTargets: ["allocation", "targets"] as const,
+  allocationPlan: (amount?: number) =>
+    ["allocation", "plan", amount ?? 0] as const,
   accounting: ["accounting", "bens-e-direitos"] as const,
   importStatus: ["imports", "status"] as const,
   latestQuotes: ["quotes", "latest"] as const,
@@ -77,24 +77,30 @@ export function useEvolution() {
   });
 }
 
-/** `GET /api/portfolio/rebalance?contribution=` — current vs. target + buys. */
-export function useRebalance(contribution?: number) {
+/** `GET /api/allocation/targets`: group and asset targets for the Metas page. */
+export function useAllocationTargets() {
   return useQuery({
-    queryKey: queryKeys.rebalance(contribution),
-    queryFn: () =>
-      apiGet<RebalanceView>(
-        "/api/portfolio/rebalance",
-        contribution != null ? { contribution } : undefined,
-      ),
+    queryKey: queryKeys.allocationTargets,
+    queryFn: () => apiGet<TargetsView>("/api/allocation/targets"),
   });
 }
 
-/** `GET /api/targets` — saved targets grouped by kind. */
-export function useTargets() {
+/** `GET /api/allocation/plan?amount=`: position against targets and its split. */
+export function useAllocationPlan(amount?: number) {
   return useQuery({
-    queryKey: queryKeys.targets,
-    queryFn: () => apiGet<TargetsResponse>("/api/targets"),
+    queryKey: queryKeys.allocationPlan(amount),
+    queryFn: () =>
+      apiGet<AllocationPlan>(
+        "/api/allocation/plan",
+        amount ? { amount } : undefined,
+      ),
+    placeholderData: (previous) => previous,
   });
+}
+
+/** Allocation views read positions and quotes; refetch them whenever those change. */
+function invalidateAllocation(qc: ReturnType<typeof useQueryClient>) {
+  void qc.invalidateQueries({ queryKey: ["allocation"] });
 }
 
 /** `GET /api/accounting/bens-e-direitos` — DIRPF preview rows. */
@@ -171,7 +177,7 @@ export function useRefreshQuotes() {
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: queryKeys.positions });
       void qc.invalidateQueries({ queryKey: queryKeys.evolution });
-      void qc.invalidateQueries({ queryKey: ["rebalance"] });
+      invalidateAllocation(qc);
       void qc.invalidateQueries({ queryKey: queryKeys.latestQuotes });
     },
   });
@@ -187,20 +193,21 @@ export function useImportFile() {
       void qc.invalidateQueries({ queryKey: queryKeys.importStatus });
       void qc.invalidateQueries({ queryKey: queryKeys.positions });
       void qc.invalidateQueries({ queryKey: queryKeys.evolution });
+      invalidateAllocation(qc);
       void qc.invalidateQueries({ queryKey: ["trades"] });
     },
   });
 }
 
-/** `PUT /api/targets` — replace all stored targets. */
-export function useSaveTargets() {
+/** `PUT /api/allocation/targets`: replace every stored target. */
+export function useSaveAllocationTargets() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (targets: TargetsUpdate) =>
-      apiPut<TargetsResponse>("/api/targets", targets),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: queryKeys.targets });
-      void qc.invalidateQueries({ queryKey: ["rebalance"] });
+      apiPut<TargetsView>("/api/allocation/targets", targets),
+    onSuccess: (view) => {
+      qc.setQueryData(queryKeys.allocationTargets, view);
+      invalidateAllocation(qc);
     },
   });
 }
@@ -226,6 +233,7 @@ export function useAddTrade() {
       void qc.invalidateQueries({ queryKey: ["trades"] });
       void qc.invalidateQueries({ queryKey: queryKeys.positions });
       void qc.invalidateQueries({ queryKey: queryKeys.evolution });
+      invalidateAllocation(qc);
     },
   });
 }
@@ -245,6 +253,7 @@ export function useEditTrade() {
       void qc.invalidateQueries({ queryKey: ["trades"] });
       void qc.invalidateQueries({ queryKey: queryKeys.positions });
       void qc.invalidateQueries({ queryKey: queryKeys.evolution });
+      invalidateAllocation(qc);
     },
   });
 }
@@ -259,6 +268,7 @@ export function useDeleteTrade() {
       void qc.invalidateQueries({ queryKey: ["trades"] });
       void qc.invalidateQueries({ queryKey: queryKeys.positions });
       void qc.invalidateQueries({ queryKey: queryKeys.evolution });
+      invalidateAllocation(qc);
     },
   });
 }
@@ -273,6 +283,7 @@ export function useClearSuperseded() {
       void qc.invalidateQueries({ queryKey: ["trades"] });
       void qc.invalidateQueries({ queryKey: queryKeys.positions });
       void qc.invalidateQueries({ queryKey: queryKeys.evolution });
+      invalidateAllocation(qc);
     },
   });
 }
@@ -285,7 +296,7 @@ export function useRunDaily() {
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: queryKeys.positions });
       void qc.invalidateQueries({ queryKey: queryKeys.evolution });
-      void qc.invalidateQueries({ queryKey: ["rebalance"] });
+      invalidateAllocation(qc);
       void qc.invalidateQueries({ queryKey: queryKeys.latestQuotes });
       void qc.invalidateQueries({ queryKey: queryKeys.jobsStatus });
     },

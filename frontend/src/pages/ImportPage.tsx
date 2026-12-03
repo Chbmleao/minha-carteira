@@ -143,7 +143,7 @@ const UPLOADS: {
     title: "Posição na B3",
     sheet: "Acoes, ETF, Renda Fixa... ou Posição - *",
     description:
-      "Posição real na custódia, incluindo renda fixa e ações alugadas. É o que reconcilia a carteira com a B3.",
+      "Posição real na custódia, incluindo renda fixa e ações alugadas. É o que reconcilia a carteira com a B3 e a base das metas de alocação.",
     b3Path: "Posição › Baixar, ou Relatórios › Relatório Consolidado › Mensal",
     b3Steps: [
       <>
