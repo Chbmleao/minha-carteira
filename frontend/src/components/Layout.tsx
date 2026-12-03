@@ -15,10 +15,8 @@ interface NavItem {
 
 const NAV_ITEMS: NavItem[] = [
   { to: "/", label: "Painel", icon: "📊", end: true },
-  { to: "/evolution", label: "Evolução", icon: "📈" },
   { to: "/metas", label: "Metas", icon: "🎯" },
   { to: "/aporte", label: "Aporte", icon: "💰" },
-  { to: "/accounting", label: "Bens e Direitos", icon: "🧾" },
   { to: "/import", label: "Importar", icon: "📥" },
 ];
 

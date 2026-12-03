@@ -35,8 +35,8 @@ from app.schemas import APIModel
 
 _ZERO = Decimal("0")
 _EMPTY_MESSAGE = (
-    "Nenhuma posição encontrada. Importe o resumo de negociação da B3 "
-    "(Negociação - Resumo) para ver suas posições."
+    "Nenhuma posição encontrada. Importe a sua posição da B3 em Importar "
+    "para ver suas posições."
 )
 
 

@@ -1,28 +1,11 @@
-import { useMemo, useState, type ReactNode } from "react";
-import clsx from "clsx";
-import { useQueryClient } from "@tanstack/react-query";
+import type { ReactNode } from "react";
 
 import { extractErrorMessage } from "../api/client";
-import {
-  queryKeys,
-  useClearSuperseded,
-  useImportStatus,
-  usePositions,
-  useTrades,
-} from "../api/hooks";
-import type { ImportKind, ImportStatus, TradeOrigin } from "../api/types";
-import { Card } from "../components/Card";
-import { EmptyState } from "../components/EmptyState";
+import { useImportStatus } from "../api/hooks";
+import type { ImportKind, ImportStatus } from "../api/types";
 import { ErrorBanner } from "../components/ErrorBanner";
-import { ImportPageTradeForm } from "../components/ImportPageTradeForm";
-import { ImportPageTradesTable } from "../components/ImportPageTradesTable";
 import { ImportPageUploadCard } from "../components/ImportPageUploadCard";
-import { LoadingSpinner } from "../components/LoadingSpinner";
 import { PageHeader } from "../components/PageHeader";
-import { formatDate } from "../lib/format";
-import { useToast } from "../lib/toast";
-
-const TICKER_DATALIST_ID = "import-page-ticker-options";
 
 const B3_PORTAL_URL = "https://www.investidor.b3.com.br";
 
@@ -174,64 +157,28 @@ const UPLOADS: {
   },
 ];
 
-const ORIGIN_FILTERS: { value: TradeOrigin; label: string }[] = [
-  { value: "manual", label: "Manuais" },
-  { value: "import", label: "Importadas" },
-  { value: "all", label: "Todas" },
-];
+// Only the B3 position export feeds features that work today (Painel, Metas,
+// Aporte). The other exports and manual trades stay hidden until the screens
+// that depend on them are finished.
+const VISIBLE_UPLOADS = UPLOADS.filter((upload) => upload.kind === "posicao");
 
 export function ImportPage() {
   const importStatus = useImportStatus();
-  const positions = usePositions();
-  const clearSuperseded = useClearSuperseded();
-  const queryClient = useQueryClient();
-  const { notify } = useToast();
-
-  const [originFilter, setOriginFilter] = useState<TradeOrigin>("manual");
-  const trades = useTrades(originFilter);
-
-  const manualCount = trades.data?.manual_count ?? 0;
-  const latestManual = trades.data?.latest_manual_trade_date ?? null;
-
-  // Autocomplete pool: held tickers + any ticker already seen in the list.
-  const tickerOptions = useMemo(() => {
-    const set = new Set<string>();
-    positions.data?.positions.forEach((p) => set.add(p.ticker));
-    trades.data?.trades.forEach((t) => set.add(t.ticker));
-    return Array.from(set).sort();
-  }, [positions.data, trades.data]);
-
-  const handleClearSuperseded = () => {
-    clearSuperseded.mutate(undefined, {
-      onSuccess: (result) => {
-        void queryClient.invalidateQueries({ queryKey: queryKeys.importStatus });
-        notify(
-          result.deleted > 0
-            ? `${result.deleted} operação(ões) manual(is) superada(s) removida(s).`
-            : "Nenhuma operação manual estava superada.",
-          result.deleted > 0 ? "success" : "info",
-        );
-      },
-    });
-  };
-
-  const rows = trades.data?.trades ?? [];
 
   return (
     <div className="space-y-10">
       <PageHeader
-        title="Importar e operações manuais"
-        description="Carregue seus extratos da B3 e registre operações manuais que complementam a última importação."
+        title="Importar"
+        description="Carregue a sua posição da B3 para atualizar a carteira, as metas e o aporte."
       />
 
-      {/* ── B3 exports ─────────────────────────────────────────────────── */}
       <section className="space-y-4">
         <div>
           <h2 className="text-base font-semibold text-neutral-800 dark:text-neutral-100">
-            Extratos da B3
+            Posição da B3
           </h2>
           <p className="mt-0.5 text-sm text-neutral-500 dark:text-neutral-400">
-            Baixe os relatórios na{" "}
+            Baixe a posição na{" "}
             <a
               href={B3_PORTAL_URL}
               target="_blank"
@@ -240,17 +187,9 @@ export function ImportPage() {
             >
               Área do Investidor da B3
             </a>{" "}
-            (formato <code className="font-mono">.xlsx</code>) e envie cada um
-            abaixo. Cada cartão traz o caminho exato no portal em{" "}
-            <span className="font-medium">Como obter na B3</span>. Nos extratos
-            com data, reimportar substitui apenas o período que o arquivo cobre,
-            então dá para subir um ano de cada vez; suas operações manuais são
-            sempre preservadas.
-          </p>
-          <p className="mt-2 text-xs text-neutral-400 dark:text-neutral-500">
-            Vale para os três: o arquivo baixado respeita o período e os filtros
-            ativos na tela, e o portal só disponibiliza dados a partir de
-            01/11/2019.
+            (formato <code className="font-mono">.xlsx</code>) e envie abaixo. O
+            caminho exato no portal está em{" "}
+            <span className="font-medium">Como obter na B3</span>.
           </p>
         </div>
 
@@ -262,8 +201,8 @@ export function ImportPage() {
           />
         )}
 
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
-          {UPLOADS.map((upload) => (
+        <div className="grid max-w-xl grid-cols-1 gap-4">
+          {VISIBLE_UPLOADS.map((upload) => (
             <ImportPageUploadCard
               key={upload.kind}
               kind={upload.kind}
@@ -279,139 +218,6 @@ export function ImportPage() {
           ))}
         </div>
       </section>
-
-      {/* ── Manual trades ──────────────────────────────────────────────── */}
-      <section className="space-y-4">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h2 className="text-base font-semibold text-neutral-800 dark:text-neutral-100">
-              Operações manuais
-            </h2>
-            <p className="mt-0.5 max-w-2xl text-sm text-neutral-500 dark:text-neutral-400">
-              Registre compras e vendas que os extratos ainda não cobrem. Elas
-              se somam ao último resumo da B3 (a partir da data final dele) e
-              são preservadas em reimportações.
-            </p>
-          </div>
-          {manualCount > 0 && (
-            <button
-              type="button"
-              onClick={handleClearSuperseded}
-              disabled={clearSuperseded.isPending}
-              title="Remove operações manuais já cobertas por um resumo da B3 mais recente, evitando dupla contagem."
-              className="inline-flex items-center gap-2 rounded-lg border border-neutral-300 px-3 py-2 text-sm font-medium text-neutral-700 transition-colors hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-60 dark:border-neutral-700 dark:text-neutral-200 dark:hover:bg-neutral-800"
-            >
-              {clearSuperseded.isPending && (
-                <LoadingSpinner className="h-4 w-4" />
-              )}
-              Limpar operações superadas
-            </button>
-          )}
-        </div>
-
-        {/* Staleness / reconciliation hint */}
-        {manualCount > 0 && (
-          <div className="flex items-start gap-3 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-200">
-            <span aria-hidden className="text-base leading-none">
-              ⚠️
-            </span>
-            <p>
-              Você tem{" "}
-              <span className="font-semibold tabular-nums">{manualCount}</span>{" "}
-              operação(ões) manual(is)
-              {latestManual && (
-                <>
-                  {" "}
-                  (a mais recente em{" "}
-                  <span className="font-semibold tabular-nums">
-                    {formatDate(latestManual)}
-                  </span>
-                  )
-                </>
-              )}
-              . Assim que a B3 disponibilizar um resumo que já as inclua,
-              reimporte o extrato para reconciliar e use{" "}
-              <span className="font-medium">Limpar operações superadas</span>{" "}
-              para evitar dupla contagem.
-            </p>
-          </div>
-        )}
-
-        <ImportPageTradeForm datalistId={TICKER_DATALIST_ID} />
-
-        <Card
-          title="Operações registradas"
-          flush
-          action={
-            <div
-              role="group"
-              aria-label="Filtrar operações por origem"
-              className="inline-flex rounded-lg border border-neutral-200 p-0.5 dark:border-neutral-700"
-            >
-              {ORIGIN_FILTERS.map((filter) => (
-                <button
-                  key={filter.value}
-                  type="button"
-                  aria-pressed={originFilter === filter.value}
-                  onClick={() => setOriginFilter(filter.value)}
-                  className={clsx(
-                    "rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
-                    originFilter === filter.value
-                      ? "bg-brand-600 text-white"
-                      : "text-neutral-500 hover:text-neutral-800 dark:text-neutral-400 dark:hover:text-neutral-100",
-                  )}
-                >
-                  {filter.label}
-                </button>
-              ))}
-            </div>
-          }
-        >
-          {trades.isLoading ? (
-            <div className="p-6">
-              <LoadingSpinner label="Carregando operações…" />
-            </div>
-          ) : trades.isError ? (
-            <div className="p-4">
-              <ErrorBanner
-                message={extractErrorMessage(trades.error)}
-                onRetry={() => void trades.refetch()}
-              />
-            </div>
-          ) : rows.length === 0 ? (
-            <div className="p-4">
-              <EmptyState
-                icon="🧾"
-                title={
-                  originFilter === "import"
-                    ? "Nenhuma operação importada"
-                    : originFilter === "all"
-                      ? "Nenhuma operação registrada"
-                      : "Nenhuma operação manual"
-                }
-                description={
-                  originFilter === "import"
-                    ? "Importe o Histórico de Negociação acima para ver suas operações da B3 aqui."
-                    : "Adicione uma operação no formulário acima para complementar sua última importação."
-                }
-              />
-            </div>
-          ) : (
-            <ImportPageTradesTable
-              trades={rows}
-              datalistId={TICKER_DATALIST_ID}
-              showOrigin={originFilter !== "manual"}
-            />
-          )}
-        </Card>
-      </section>
-
-      {/* Shared ticker autocomplete pool (always mounted for the add form). */}
-      <datalist id={TICKER_DATALIST_ID}>
-        {tickerOptions.map((t) => (
-          <option key={t} value={t} />
-        ))}
-      </datalist>
     </div>
   );
 }
