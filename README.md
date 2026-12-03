@@ -1,119 +1,94 @@
-# Calculadora IR
+# Minha Carteira
 
-Script em Python que auxilia na declaração anual do Imposto de Renda da Pessoa Física (DIRPF) a partir de planilhas exportadas da B3. Gera uma planilha pronta para a ficha **Bens e Direitos**, agrupando posições em ações, BDRs e fundos (FIIs/ETFs) e somando rendimentos, dividendos e JCP por ativo.
+A personal dashboard for a Brazilian investment portfolio held at B3. You import the position file
+from the B3 investor area, set how you want the money split, and the app tells you where this
+month's contribution should go.
 
-## O que o script faz
+Everything runs locally. Your data stays in a SQLite file on your machine.
 
-A partir de três planilhas de entrada, o script:
+## What works today
 
-1. Lê o cadastro de empresas listadas na B3 (tipo, CNPJ, ticker).
-2. Consolida os proventos por ativo (Rendimento, Juros Sobre Capital Próprio, Dividendo).
-3. Para cada ativo com quantidade líquida positiva, monta uma linha com:
-   - **Grupo** e **Código** corretos da declaração (Ações, BDRs, FIIs, ETFs).
-   - **CNPJ** do produto.
-   - **Discriminação** padrão (`Compra de TICKER na INSTITUIÇÃO com custo médio de R$ X,XX`).
-   - **Situação final** (quantidade × preço médio de compra).
-   - Totais de **Juros Sobre Capital Próprio**, **Dividendo** e **Rendimento**.
-4. Exporta o resultado em [output/Bens_e_Direitos.xlsx](output/Bens_e_Direitos.xlsx).
+**Import (Importar)**
+Upload the daily position export from the B3 investor area
+(`posicao-AAAA-MM-DD-HH-MM-SS.xlsx`). The app reads the Acoes, BDR, ETF, Fundo de Investimento,
+Empréstimos, Renda Fixa and Tesouro Direto tabs. Shares you have lent out (Empréstimos) still count
+as yours and are added to the right asset. The file counts as the position of the weekday before
+the download, since that is the closing price it carries (holidays are not skipped).
 
-## Pré-requisitos
+**Dashboard (Painel)**
+Total value, allocation by asset class, a positions table with live quotes and P/L, and your fixed
+income as reported by B3.
 
-- Python 3.9+
-- Dependências em [requirements.txt](requirements.txt) (`pandas`, `openpyxl`, `streamlit`).
+**Targets (Metas)**
+Four groups: Renda Fixa, FII, Exterior and Ações Brasil. You set a target % for each group and a
+target % for each asset inside its group. Fixed income is grouped by indexer (IPCA+, Prefixado,
+Pós-fixado) instead of by individual bond.
 
-Instalação:
+Assets get a default group (BDRs and international ETFs go to Exterior, funds to FII, the rest to
+Ações Brasil) and you can move any stock to another group. New assets start at 0% with a
+"Sem meta" badge.
 
-```bash
-pip install -r requirements.txt
-```
+**Contribution (Aporte)**
+For each group and asset: current value, current %, target % and how much is missing to reach the
+target. Type the amount you are about to invest and the app splits it:
 
-## Estrutura de pastas
+- assets further below their target get proportionally more
+- only whole shares are suggested; if an asset's share would not buy a single unit, its money goes
+  to the others
+- what is left after rounding buys one more share at a time, starting with the asset furthest
+  below target
+- anything that still cannot be used shows as "Sobra"
+- it never suggests selling
 
-```
-calculadora-IR/
-├── app.py                      # webapp Streamlit
-├── calculator.py               # CLI (modo avançado)
-├── core.py                     # lógica compartilhada
-├── data/
-│   ├── b3_enterprises.xlsx     # catálogo canônico (versionado)
-│   └── cnpj_overrides.xlsx     # CNPJs adicionados pelo usuário (ignorado pelo git, criado pelo app)
-├── input/                      # arquivos de entrada (ignorados pelo git, usados pelo CLI)
-│   ├── earnings.xlsx
-│   └── negotiation_summary.xlsx
-└── output/                     # resultado do CLI (ignorado pelo git)
-    └── Bens_e_Direitos.xlsx
-```
+**Quotes**
+Prices come from brapi, with yfinance as a fallback, and are cached in SQLite. Refresh them with the
+"Atualizar cotações" button or let the built-in scheduler do it every 12 hours.
 
-## Modo web (recomendado)
+Evolution, Bens e Direitos (income tax report) and the other B3 imports exist in the code but are
+hidden from the app until they are finished.
 
-```bash
-streamlit run app.py
-```
+## Running locally
 
-Abre em `http://localhost:8501`. Fluxo:
-
-1. Faça upload do **extrato de Proventos** e do **Resumo de Negociação** (ver "Arquivos de entrada" abaixo).
-2. Confira a prévia da ficha de Bens e Direitos.
-3. Se houver ativos com **"Não encontrado"** em CNPJ (típico para BDRs e ETFs, que não estão no catálogo canônico), preencha inline e clique em **Salvar no catálogo** — os CNPJs persistem em `data/cnpj_overrides.xlsx` (local, fora do git) e são reaproveitados nas próximas execuções.
-4. Clique em **Baixar Bens_e_Direitos.xlsx**.
-
-Os dados ficam só na sua máquina — o app não envia nada para fora.
-
-## Modo CLI (avançado)
-
-Antes da primeira execução, crie as pastas `input/` e `output/` e coloque os arquivos com os nomes esperados:
+You need Python 3.12 and Node.js.
 
 ```bash
-mkdir -p input output
-python calculator.py
+# backend dependencies (a virtualenv in backend/.venv is recommended)
+cd backend && python -m venv .venv && source .venv/bin/activate && cd ..
+make install
+
+# config
+cp .env.example .env
+cp frontend/.env.example frontend/.env
 ```
 
-O arquivo [output/Bens_e_Direitos.xlsx](output/Bens_e_Direitos.xlsx) será (re)criado. O CLI usa o mesmo catálogo do modo web (inclusive os overrides salvos pelo app).
+Then start each side in its own terminal:
 
-## Arquivos de entrada
+```bash
+make backend    # API on http://localhost:8000
+make frontend   # app on http://localhost:5173
+```
 
-Todos os arquivos podem ser baixados na área do investidor da B3 ([investidor.b3.com.br](https://www.investidor.b3.com.br)).
+Open http://localhost:5173 and start at Importar.
 
-### [data/b3_enterprises.xlsx](data/b3_enterprises.xlsx)
+If you run on other ports, keep the two config files in sync: `CORS_ORIGINS` in `.env` must list
+the frontend URL, and `VITE_API_BASE_URL` in `frontend/.env` must point at the backend. A mismatch
+shows up in the browser as `ERR_CONNECTION_REFUSED` or a CORS error.
 
-Já versionado no repositório. Contém o mapeamento entre `Ticker`, `Tipo` e `CNPJ` usado para preencher o campo CNPJ de cada ativo.
+`BRAPI_TOKEN` in `.env` is optional. Without it the app uses the tokenless brapi tier and yfinance.
 
-Colunas esperadas: `Ticker`, `Tipo`, `CNPJ`.
+## Tests
 
-### [input/earnings.xlsx](input/earnings.xlsx)
+```bash
+make test       # backend tests (pytest)
+cd frontend && npm run build   # frontend type check and build
+```
 
-Extrato de proventos exportado da B3 (menu **Extrato → Proventos**).
+## Project layout
 
-Colunas usadas: `Tipo de Evento`, `Produto`, `Valor líquido`.
-
-Apenas eventos do tipo `Rendimento`, `Juros Sobre Capital Próprio` e `Dividendo` são considerados.
-
-### [input/negotiation_summary.xlsx](input/negotiation_summary.xlsx)
-
-Resumo de negociação da B3 (menu **Extrato → Negociação → aba Resumo**), exportado como Excel. Lê a aba `Negociação - Resumo`, que já traz uma linha por ativo com o preço médio de compra cumulativo.
-
-**Importante:** ao exportar, selecione o período **desde a primeira compra** até `31/12` do ano-base. Caso contrário, `Preço Médio (Compra)` representará apenas a média do período exportado, e não o custo de aquisição real.
-
-Após baixar, renomeie o arquivo para `negotiation_summary.xlsx` (a B3 nomeia com timestamp do tipo `negociacao-resumo-AAAA-MM-DD-HH-MM-SS.xlsx`).
-
-Colunas usadas: `Código de Negociação`, `Instituição`, `Quantidade (Líquida)`, `Preço Médio (Compra)`.
-
-Ativos com quantidade líquida ≤ 0 são ignorados. Tickers fracionários (terminados em `F`) são normalizados para o ticker padrão.
-
-> **Migração:** versões anteriores deste script usavam `input/negotiation.xlsx` (relatório de Posição). Esse arquivo, assim como o histórico bruto de transações (`negociacao-AAAA-...xlsx`), não é mais usado e pode ser apagado.
-
-## Regras de classificação
-
-O grupo e código da declaração são inferidos pelo final do ticker:
-
-| Final do ticker | Grupo                              | Código                                                                 |
-| --------------- | ---------------------------------- | ---------------------------------------------------------------------- |
-| `11` (IVVB11, SMAL11) | 07 - Fundos                  | 09 - Demais Fundos de Índice de Mercado (ETFs)                         |
-| `11` (demais)   | 07 - Fundos                        | 03 - Fundos de Investimento Imobiliário (FII)                          |
-| `34`            | 04 - Aplicações e Investimentos    | 04 - Ativos negociados em Bolsa no Brasil (BDRs, opções e outros...)   |
-| outros          | 03 - Participações Societárias     | 01 - Ações (inclusive as listadas em bolsa)                            |
-
-## Avisos
-
-- O script não calcula imposto devido sobre ganho de capital nem preenche a ficha de **Rendimentos Isentos** ou **Tributação Exclusiva** — ele apenas consolida os dados para a ficha **Bens e Direitos**.
-- Sempre confira os valores gerados contra os informes de rendimentos antes de transmitir a declaração.
+```
+backend/     FastAPI API, SQLite models, B3 importers, quote service, allocation logic
+frontend/    React + Vite + Tailwind app
+data/        b3_enterprises.xlsx, the ticker/CNPJ catalog
+tasks/       original planning notes
+app.py, calculator.py, core.py   the original Streamlit/CLI income tax helper this project grew from
+```
