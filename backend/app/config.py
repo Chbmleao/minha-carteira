@@ -21,7 +21,7 @@ class Settings(BaseSettings):
         env_file=str(_ENV_FILE),
         env_file_encoding="utf-8",
         case_sensitive=False,
-        # `.env` also holds frontend + later-task keys (TARGET_ALLOCATIONS, etc.);
+        # `.env` also holds frontend keys (VITE_API_BASE_URL, etc.);
         # ignore anything this layer does not declare.
         extra="ignore",
     )

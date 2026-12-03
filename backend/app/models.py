@@ -17,7 +17,6 @@ from sqlalchemy import (
     DateTime,
     Numeric,
     String,
-    UniqueConstraint,
     func,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -131,15 +130,26 @@ class PositionReport(Base):
     )
 
 
-class TargetAllocation(Base):
-    """Desired portfolio weights (task 06). Unique per (kind, key)."""
+class AllocationGroupTarget(Base):
+    """Share of the whole portfolio one allocation group should hold."""
 
-    __tablename__ = "target_allocations"
-    __table_args__ = (UniqueConstraint("kind", "key", name="uq_target_kind_key"),)
+    __tablename__ = "allocation_group_targets"
 
-    id: Mapped[int] = mapped_column(primary_key=True)
-    kind: Mapped[str] = mapped_column(String, nullable=False)  # 'ticker' | 'class'
-    key: Mapped[str] = mapped_column(String, nullable=False)
+    group: Mapped[str] = mapped_column(String, primary_key=True)
+    target_pct: Mapped[Decimal] = mapped_column(Numeric(9, 4), nullable=False)
+
+
+class AllocationAssetTarget(Base):
+    """Share of its group one asset should hold.
+
+    ``key`` is a ticker or a fixed-income bucket (``RF:IPCA``). The group is stored
+    rather than derived on read so it cannot move once the user has balanced it.
+    """
+
+    __tablename__ = "allocation_asset_targets"
+
+    key: Mapped[str] = mapped_column(String, primary_key=True)
+    group: Mapped[str] = mapped_column(String, nullable=False)
     target_pct: Mapped[Decimal] = mapped_column(Numeric(9, 4), nullable=False)
 
 

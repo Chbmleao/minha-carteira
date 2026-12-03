@@ -21,7 +21,8 @@ EXPECTED_TABLES = {
     "transactions",
     "position_summary",
     "proventos",
-    "target_allocations",
+    "allocation_group_targets",
+    "allocation_asset_targets",
     "quote_cache",
     "snapshots",
 }
