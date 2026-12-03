@@ -140,29 +140,34 @@ const UPLOADS: {
   },
   {
     kind: "posicao",
-    title: "Relatório Consolidado",
-    sheet: "Posição - *",
+    title: "Posição na B3",
+    sheet: "Acoes, ETF, Renda Fixa... ou Posição - *",
     description:
       "Posição real na custódia, incluindo renda fixa e ações alugadas. É o que reconcilia a carteira com a B3.",
-    b3Path: "Relatórios › Relatório Consolidado › Mensal",
+    b3Path: "Posição › Baixar, ou Relatórios › Relatório Consolidado › Mensal",
     b3Steps: [
       <>
-        No menu lateral, abra <B3Item>Relatórios</B3Item> e fique na aba{" "}
-        <B3Item>Relatório Consolidado</B3Item>.
+        Posição do dia: no menu lateral, abra <B3Item>Posição</B3Item>, clique
+        em <B3Item>Baixar</B3Item> e escolha Excel. O arquivo vem como{" "}
+        <span className="font-mono">posicao-AAAA-MM-DD-....xlsx</span>.
       </>,
       <>
-        Escolha <B3Item>Mensal</B3Item> e selecione mês e ano. O mês corrente só
-        fica disponível alguns dias depois de fechado.
+        Fechamento de um mês: em <B3Item>Relatórios</B3Item>, aba{" "}
+        <B3Item>Relatório Consolidado</B3Item>, escolha{" "}
+        <B3Item>Mensal</B3Item> e selecione mês e ano. O mês corrente só fica
+        disponível alguns dias depois de fechado.
       </>,
       <>
-        Marque <B3Item>Arquivo em Excel</B3Item> e clique em{" "}
-        <B3Item>Baixar relatório</B3Item>.
+        No relatório mensal, marque <B3Item>Arquivo em Excel</B3Item> e clique
+        em <B3Item>Baixar relatório</B3Item>.
       </>,
     ],
     b3Warning: (
       <>
-        Envie com o nome original da B3: o mês de referência é lido do nome do
-        arquivo. Cada mês é guardado separadamente, então dá para subir vários.
+        Envie com o nome original da B3: a data da posição é lida do nome do
+        arquivo. A posição diária vale pelo fechamento do dia útil anterior ao
+        download. Cada data é guardada separadamente e a mais recente vira a
+        base da carteira.
       </>
     ),
     statusKey: "position_report",

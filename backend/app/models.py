@@ -99,7 +99,7 @@ class Provento(Base):
 
 
 class PositionReport(Base):
-    """One position line from the B3 *Relatório Consolidado Mensal*.
+    """One position line from the B3 monthly report or daily position export.
 
     The Resumo de Negociação only records buys and sells, so conversions,
     grupamentos and incorporações never reach it and its net quantity drifts from
@@ -122,6 +122,9 @@ class PositionReport(Base):
     value: Mapped[Decimal] = mapped_column(Numeric(18, 2), nullable=False)
     # "Valor Aplicado", present only on the Tesouro Direto sheet.
     cost: Mapped[Decimal | None] = mapped_column(Numeric(18, 2), nullable=True)
+    # Indexador for fixed income, Tipo for ETFs ("Internacional"); NULL otherwise
+    # and on rows imported before the column existed.
+    subtype: Mapped[str | None] = mapped_column(String, nullable=True)
     source_file: Mapped[str | None] = mapped_column(String, nullable=True)
     imported_at: Mapped[_datetime] = mapped_column(
         DateTime, nullable=False, default=_utcnow, server_default=func.now()

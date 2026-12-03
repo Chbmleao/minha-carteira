@@ -9,7 +9,7 @@ startup to create all tables.
 from collections.abc import Generator
 from pathlib import Path
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, inspect
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import get_settings
@@ -48,6 +48,19 @@ SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False, futu
 def init_db() -> None:
     """Create all tables (idempotent — safe to call on every startup)."""
     Base.metadata.create_all(bind=engine)
+    _add_missing_columns()
+
+
+def _add_missing_columns() -> None:
+    """Add columns introduced after a database was first created.
+
+    ``create_all`` never alters a table that already exists, and the app has no
+    migration tool, so each late column is patched in here.
+    """
+    columns = {c["name"] for c in inspect(engine).get_columns("position_report")}
+    if "subtype" not in columns:
+        with engine.begin() as conn:
+            conn.exec_driver_sql("ALTER TABLE position_report ADD COLUMN subtype VARCHAR")
 
 
 def get_db() -> Generator[Session, None, None]:
