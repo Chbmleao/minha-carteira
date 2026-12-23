@@ -16,3 +16,6 @@ frontend/dist/
 
 # env
 .env
+
+# B3 exports downloaded to the repo root hold real account data
+/*.xlsx
