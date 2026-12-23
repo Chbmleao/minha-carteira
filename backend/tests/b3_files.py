@@ -87,3 +87,47 @@ def trade(day, ticker, quantity, price, *, sell=False):
 def negociacao(rows: list[dict]) -> bytes:
     return workbook({"Negociação": pd.DataFrame(rows, columns=TRADE_COLUMNS)})
 
+
+def posicao(equities: list[tuple[str, float, float]], tesouro=(), renda_fixa=()) -> bytes:
+    """Daily position export: ``(product, quantity, value)`` per line.
+
+    Equities go to the ``Acoes`` sheet; ``tesouro`` and ``renda_fixa`` lines to
+    their own sheets.
+    """
+    sheets = {
+        "Acoes": pd.DataFrame(
+            [
+                {"Produto": p, "Instituição": BROKER, "Quantidade": q, "Valor Atualizado": v}
+                for p, q, v in equities
+            ]
+            or [{"Produto": None, "Instituição": None, "Quantidade": None, "Valor Atualizado": None}]
+        )
+    }
+    if tesouro:
+        sheets["Tesouro Direto"] = pd.DataFrame(
+            [
+                {
+                    "Produto": p,
+                    "Instituição": BROKER,
+                    "Indexador": "IPCA",
+                    "Quantidade": q,
+                    "Valor Aplicado": v,
+                    "Valor Atualizado": v,
+                }
+                for p, q, v in tesouro
+            ]
+        )
+    if renda_fixa:
+        sheets["Renda Fixa"] = pd.DataFrame(
+            [
+                {
+                    "Produto": p,
+                    "Instituição": BROKER,
+                    "Indexador": "CDI",
+                    "Quantidade": q,
+                    "Valor Atualizado CURVA": v,
+                }
+                for p, q, v in renda_fixa
+            ]
+        )
+    return workbook(sheets)
