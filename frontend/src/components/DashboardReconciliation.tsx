@@ -1,6 +1,6 @@
 import type { ReconciliationView } from "../api/types";
 import { Card } from "./Card";
-import { formatBRL, formatDate } from "../lib/format";
+import { formatBRL, formatDate, formatQty } from "../lib/format";
 
 interface DashboardReconciliationProps {
   data: ReconciliationView;
@@ -10,10 +10,6 @@ const CATEGORY_LABELS: Record<string, string> = {
   tesouro: "Tesouro Direto",
   renda_fixa: "Renda fixa",
 };
-
-function formatQty(value: number) {
-  return value.toLocaleString("pt-BR", { maximumFractionDigits: 8 });
-}
 
 /**
  * Fixed income and position divergences from the B3 monthly report.
@@ -98,9 +94,8 @@ export function DashboardReconciliation({ data }: DashboardReconciliationProps) 
           }
         >
           <p className="mb-3 text-sm text-neutral-500 dark:text-neutral-400">
-            O Resumo de Negociação só registra compra e venda. Bonificação,
-            grupamento, amortização e conversão não aparecem nele, então a
-            quantidade calculada se afasta da real. A coluna da B3 é a que vale.
+            A quantidade calculada pelos extratos importados não bate com a
+            Posição da B3. A coluna da B3 é a que vale.
           </p>
           <div className="overflow-x-auto">
             <table className="w-full min-w-[36rem] border-collapse text-sm">

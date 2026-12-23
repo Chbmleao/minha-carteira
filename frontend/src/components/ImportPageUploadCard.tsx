@@ -163,7 +163,7 @@ export function ImportPageUploadCard({
                 {coverageStart && coverageEnd && (
                   <>
                     {" "}
-                    · cobrindo {formatDate(coverageStart)} a{" "}
+                    · de {formatDate(coverageStart)} a{" "}
                     {formatDate(coverageEnd)}
                   </>
                 )}

@@ -4,6 +4,7 @@ import { Layout } from "./components/Layout";
 import { DashboardPage } from "./pages/DashboardPage";
 import { TargetsPage } from "./pages/TargetsPage";
 import { ContributionPage } from "./pages/ContributionPage";
+import { ReturnsPage } from "./pages/ReturnsPage";
 import { ImportPage } from "./pages/ImportPage";
 
 /**
@@ -17,6 +18,7 @@ export default function App() {
         <Route index element={<DashboardPage />} />
         <Route path="metas" element={<TargetsPage />} />
         <Route path="aporte" element={<ContributionPage />} />
+        <Route path="rentabilidade" element={<ReturnsPage />} />
         <Route path="import" element={<ImportPage />} />
         <Route path="*" element={<DashboardPage />} />
       </Route>

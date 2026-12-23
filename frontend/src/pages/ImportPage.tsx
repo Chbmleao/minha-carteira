@@ -70,7 +70,7 @@ const UPLOADS: {
     title: "Histórico de Negociação",
     sheet: "Negociação",
     description:
-      "Todas as compras e vendas, operação a operação. Base da série de evolução do patrimônio.",
+      "Todas as compras e vendas, operação a operação. Junto com a Movimentação, reconstrói a carteira dia a dia para a rentabilidade.",
     b3Path: "Extratos › Negociação",
     b3Steps: [
       <>
@@ -80,7 +80,7 @@ const UPLOADS: {
       </>,
       <>
         Em <B3Item>Filtrar</B3Item>, use o período mais longo possível: a
-        evolução do patrimônio só cobre o intervalo exportado.
+        rentabilidade só cobre o intervalo exportado.
       </>,
       <>
         Clique em <B3Item>Baixar</B3Item> e escolha{" "}
@@ -88,6 +88,35 @@ const UPLOADS: {
       </>,
     ],
     statusKey: "transactions",
+  },
+  {
+    kind: "movimentacao",
+    title: "Movimentação",
+    sheet: "Movimentação",
+    description:
+      "Proventos, desdobramentos, bonificações, incorporações e compras de Tesouro Direto. Completa a Negociação na rentabilidade.",
+    b3Path: "Extratos › Movimentação",
+    b3Steps: [
+      <>
+        No menu lateral, abra <B3Item>Extratos</B3Item> e escolha a aba{" "}
+        <B3Item>Movimentação</B3Item>.
+      </>,
+      <>
+        Em <B3Item>Filtrar</B3Item>, use o período mais longo possível: a
+        rentabilidade só cobre o intervalo exportado.
+      </>,
+      <>
+        Clique em <B3Item>Baixar</B3Item> e escolha{" "}
+        <span className="italic">Arquivo em Excel para ser importado em planilhas</span>.
+      </>,
+    ],
+    b3Warning: (
+      <>
+        Cada importação substitui só o período que o arquivo cobre, então
+        arquivos de períodos diferentes se acumulam.
+      </>
+    ),
+    statusKey: "movements",
   },
   {
     kind: "proventos",
@@ -157,10 +186,12 @@ const UPLOADS: {
   },
 ];
 
-// Only the B3 position export feeds features that work today (Painel, Metas,
-// Aporte). The other exports and manual trades stay hidden until the screens
-// that depend on them are finished.
-const VISIBLE_UPLOADS = UPLOADS.filter((upload) => upload.kind === "posicao");
+// The position summary and Proventos exports, and manual trades, stay hidden
+// until the screens that depend on them are finished.
+const VISIBLE_KINDS: ImportKind[] = ["posicao", "transactions", "movimentacao"];
+const VISIBLE_UPLOADS = VISIBLE_KINDS.flatMap((kind) =>
+  UPLOADS.filter((upload) => upload.kind === kind),
+);
 
 export function ImportPage() {
   const importStatus = useImportStatus();
@@ -169,16 +200,16 @@ export function ImportPage() {
     <div className="space-y-10">
       <PageHeader
         title="Importar"
-        description="Carregue a sua posição da B3 para atualizar a carteira, as metas e o aporte."
+        description="Carregue seus extratos da B3: a posição atualiza a carteira, as metas e o aporte; Negociação e Movimentação alimentam a rentabilidade."
       />
 
       <section className="space-y-4">
         <div>
           <h2 className="text-base font-semibold text-neutral-800 dark:text-neutral-100">
-            Posição da B3
+            Extratos da B3
           </h2>
           <p className="mt-0.5 text-sm text-neutral-500 dark:text-neutral-400">
-            Baixe a posição na{" "}
+            Baixe os extratos na{" "}
             <a
               href={B3_PORTAL_URL}
               target="_blank"

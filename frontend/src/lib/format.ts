@@ -42,6 +42,11 @@ export function formatPct(
   return `${sign}${pct.format(value)}%`;
 }
 
+/** A quantity with up to 8 decimals: `1234.5` → `1.234,5`. */
+export function formatQty(value: number): string {
+  return value.toLocaleString("pt-BR", { maximumFractionDigits: 8 });
+}
+
 /**
  * ISO date/datetime string (or `Date`) → `DD/MM/YYYY`. Date-only strings are
  * parsed as local time to avoid off-by-one shifts across time zones. Nullish/

@@ -17,6 +17,7 @@ const NAV_ITEMS: NavItem[] = [
   { to: "/", label: "Painel", icon: "📊", end: true },
   { to: "/metas", label: "Metas", icon: "🎯" },
   { to: "/aporte", label: "Aporte", icon: "💰" },
+  { to: "/rentabilidade", label: "Rentabilidade", icon: "📈" },
   { to: "/import", label: "Importar", icon: "📥" },
 ];
 

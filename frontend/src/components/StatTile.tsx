@@ -12,7 +12,7 @@ interface StatTileProps {
   trend?: "up" | "down" | "neutral";
 }
 
-/** A single headline metric. Used across the Dashboard and Evolution screens. */
+/** A single headline metric. Used across the Dashboard and Rentabilidade screens. */
 export function StatTile({ label, value, hint, trend = "neutral" }: StatTileProps) {
   return (
     <Card>

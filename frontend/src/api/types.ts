@@ -9,7 +9,7 @@
  *  - Money / quantity fields are plain `number`s (backend serializes Decimals
  *    as JSON numbers, already rounded).
  *  - Percentages: portfolio/rebalance weights are in *percent units*
- *    (e.g. `40` = 40%); evolution `simple_return`/`twr`/`xirr` are *fractions*
+ *    (e.g. `40` = 40%); returns (`twr`, `cdi`, `*_pct`) are *fractions*
  *    (e.g. `0.12` = 12%).
  *  - `date` fields are ISO dates (`YYYY-MM-DD`); `date-time` fields are ISO 8601.
  */
@@ -88,41 +88,56 @@ export interface PortfolioView {
   message?: string | null;
 }
 
-/* ── Evolution & rentability (EvolutionResponse) ─────────────────────────── */
+/* ── Rentabilidade (ReturnsResponse) ─────────────────────────────────────── */
 
-/** One equity-curve point (`EvolutionPointOut`). */
-export interface EvolutionPointOut {
-  /** ISO date of the snapshot. */
+/** The `period` query param of `GET /api/portfolio/returns`. */
+export type ReturnsPeriod = "month" | "ytd" | "12m" | "all";
+
+/** Cumulative return since the base date; `null` when that series is unavailable. */
+export interface ReturnPoint {
   date: string;
-  market_value: number;
-  contributions: number;
-  proventos: number;
-  invested_cost: number;
+  wallet_pct: number;
+  cdi_pct: number | null;
+  ibov_pct: number | null;
 }
 
-/** Headline return metrics; ratios are fractions (e.g. 0.12 = 12%). */
-export interface EvolutionMetrics {
-  simple_return: number | null;
-  twr: number | null;
-  xirr: number | null;
-  absolute_gain: number;
+/** Period metrics; ratios are fractions, `gain` is in BRL. */
+export interface ReturnMetrics {
+  twr: number;
+  cdi: number | null;
+  pct_of_cdi: number | null;
+  ibov: number | null;
+  gain: number;
 }
 
-/** Payload for `GET /api/portfolio/evolution` (backend `EvolutionResponse`). */
-export interface EvolutionView {
-  points: EvolutionPointOut[];
-  metrics: EvolutionMetrics;
-  /** ISO date the curve is current to. */
+/** Fixed income left out of the curve (CDB, CRI and the like). */
+export interface ReturnsExcluded {
+  value: number;
+  /** Share of the wallet, as a fraction. */
+  pct: number;
+}
+
+/** A rename, quantity fix or split applied while rebuilding the holdings. */
+export interface AutomaticChange {
+  ticker: string;
+  date: string;
+  quantity: number;
+  reason: string;
+}
+
+/** Payload for `GET /api/portfolio/returns?period=` (`ReturnsResponse`). */
+export interface ReturnsView {
+  /** False until both Negociação and Movimentação were imported. */
+  ready: boolean;
   as_of: string;
-}
-
-/** Optional query params for `GET /api/portfolio/evolution`. */
-export type EvolutionGranularity = "daily" | "weekly" | "monthly";
-
-export interface EvolutionParams {
-  granularity?: EvolutionGranularity;
-  from?: string;
-  to?: string;
+  base_date: string | null;
+  points: ReturnPoint[];
+  metrics: ReturnMetrics | null;
+  excluded: ReturnsExcluded;
+  unpriced: string[];
+  adjustments: AutomaticChange[];
+  /** Reference date of the Posição the holdings were checked against. */
+  reconciled_with: string | null;
 }
 
 /* ── Target allocation (TargetsView / AllocationPlan) ────────────────────── */
@@ -247,7 +262,8 @@ export type ImportKind =
   | "positions"
   | "transactions"
   | "proventos"
-  | "posicao";
+  | "posicao"
+  | "movimentacao";
 
 /** Row count, last import and covered period for one ingested table (`TableStatus`). */
 export interface TableStatus {
@@ -266,6 +282,7 @@ export interface ImportStatus {
   position_summary: TableStatus;
   proventos: TableStatus;
   position_report: TableStatus;
+  movements: TableStatus;
 }
 
 /** One fixed-income holding from the position report (`FixedIncomeItem`). */
@@ -404,8 +421,4 @@ export interface JobsStatus {
 /** Outcome of a manual/cron `run-daily` trigger (`RunDailyResult`). */
 export interface RunDailyResult {
   quotes_updated: number;
-  snapshot_date: string;
-  total_value: number | null;
-  contributions_to_date: number | null;
-  cumulative_proventos: number | null;
 }

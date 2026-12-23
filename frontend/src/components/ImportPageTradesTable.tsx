@@ -6,7 +6,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { extractErrorMessage } from "../api/client";
 import { queryKeys, useDeleteTrade, useEditTrade } from "../api/hooks";
 import type { Trade, TradeSide, TradeUpdate } from "../api/types";
-import { formatBRL, formatDate } from "../lib/format";
+import { formatBRL, formatDate, formatQty } from "../lib/format";
 import { useToast } from "../lib/toast";
 import { LoadingSpinner } from "./LoadingSpinner";
 
@@ -30,10 +30,6 @@ function todayISO(): string {
 function toNumber(raw: string): number {
   if (raw.trim() === "") return Number.NaN;
   return Number(raw.replace(",", "."));
-}
-
-function formatQty(value: number): string {
-  return value.toLocaleString("pt-BR", { maximumFractionDigits: 8 });
 }
 
 interface ImportPageTradesTableProps {

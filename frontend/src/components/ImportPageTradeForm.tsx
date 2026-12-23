@@ -39,7 +39,7 @@ interface ImportPageTradeFormProps {
 /**
  * "Adicionar operação" — create a manual trade. Ticker autocompletes from the
  * page's held-ticker `<datalist>` (free entry allowed), the total updates live,
- * and submit posts to `POST /api/trades` (invalidating positions / evolution /
+ * and submit posts to `POST /api/trades` (invalidating positions / returns /
  * trades / import-status).
  */
 export function ImportPageTradeForm({ datalistId }: ImportPageTradeFormProps) {
@@ -102,7 +102,7 @@ export function ImportPageTradeForm({ datalistId }: ImportPageTradeFormProps) {
 
     addTrade.mutate(payload, {
       onSuccess: (trade) => {
-        // The shared hook refreshes trades/positions/evolution; also refresh the
+        // The shared hook refreshes trades/positions/returns; also refresh the
         // import status so the transactions row-count reflects the new manual row.
         void queryClient.invalidateQueries({ queryKey: queryKeys.importStatus });
         notify(

@@ -15,7 +15,6 @@ import type {
   ClearSupersededResponse,
   CnpjOverrideIn,
   CnpjOverrideResult,
-  EvolutionView,
   HealthResponse,
   ImportKind,
   ReconciliationView,
@@ -25,6 +24,8 @@ import type {
   LatestQuotes,
   PortfolioView,
   RefreshResult,
+  ReturnsPeriod,
+  ReturnsView,
   RunDailyResult,
   TargetsUpdate,
   TargetsView,
@@ -35,11 +36,14 @@ import type {
   TradeUpdate,
 } from "./types";
 
+const returnsKey = ["portfolio", "returns"] as const;
+
 /** Central registry of React Query keys so hooks and invalidations stay in sync. */
 export const queryKeys = {
   health: ["health"] as const,
   positions: ["positions"] as const,
-  evolution: ["evolution"] as const,
+  returns: (period?: ReturnsPeriod) =>
+    [...returnsKey, period ?? "12m"] as const,
   allocationTargets: ["allocation", "targets"] as const,
   allocationPlan: (amount?: number) =>
     ["allocation", "plan", amount ?? 0] as const,
@@ -69,11 +73,12 @@ export function usePositions() {
   });
 }
 
-/** `GET /api/portfolio/evolution` — equity curve + return metrics. */
-export function useEvolution() {
+/** `GET /api/portfolio/returns?period=`: time-weighted return against CDI and Ibovespa. */
+export function useReturns(period: ReturnsPeriod) {
   return useQuery({
-    queryKey: queryKeys.evolution,
-    queryFn: () => apiGet<EvolutionView>("/api/portfolio/evolution"),
+    queryKey: queryKeys.returns(period),
+    queryFn: () => apiGet<ReturnsView>("/api/portfolio/returns", { period }),
+    placeholderData: (previous) => previous,
   });
 }
 
@@ -176,7 +181,7 @@ export function useRefreshQuotes() {
     mutationFn: () => apiPost<RefreshResult>("/api/quotes/refresh"),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: queryKeys.positions });
-      void qc.invalidateQueries({ queryKey: queryKeys.evolution });
+      void qc.invalidateQueries({ queryKey: returnsKey });
       invalidateAllocation(qc);
       void qc.invalidateQueries({ queryKey: queryKeys.latestQuotes });
     },
@@ -191,8 +196,9 @@ export function useImportFile() {
       apiUpload<ImportSummary>(`/api/import/${kind}`, file),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: queryKeys.importStatus });
+      void qc.invalidateQueries({ queryKey: queryKeys.reconciliation });
       void qc.invalidateQueries({ queryKey: queryKeys.positions });
-      void qc.invalidateQueries({ queryKey: queryKeys.evolution });
+      void qc.invalidateQueries({ queryKey: returnsKey });
       invalidateAllocation(qc);
       void qc.invalidateQueries({ queryKey: ["trades"] });
     },
@@ -232,7 +238,7 @@ export function useAddTrade() {
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["trades"] });
       void qc.invalidateQueries({ queryKey: queryKeys.positions });
-      void qc.invalidateQueries({ queryKey: queryKeys.evolution });
+      void qc.invalidateQueries({ queryKey: returnsKey });
       invalidateAllocation(qc);
     },
   });
@@ -252,7 +258,7 @@ export function useEditTrade() {
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["trades"] });
       void qc.invalidateQueries({ queryKey: queryKeys.positions });
-      void qc.invalidateQueries({ queryKey: queryKeys.evolution });
+      void qc.invalidateQueries({ queryKey: returnsKey });
       invalidateAllocation(qc);
     },
   });
@@ -267,7 +273,7 @@ export function useDeleteTrade() {
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["trades"] });
       void qc.invalidateQueries({ queryKey: queryKeys.positions });
-      void qc.invalidateQueries({ queryKey: queryKeys.evolution });
+      void qc.invalidateQueries({ queryKey: returnsKey });
       invalidateAllocation(qc);
     },
   });
@@ -282,20 +288,20 @@ export function useClearSuperseded() {
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["trades"] });
       void qc.invalidateQueries({ queryKey: queryKeys.positions });
-      void qc.invalidateQueries({ queryKey: queryKeys.evolution });
+      void qc.invalidateQueries({ queryKey: returnsKey });
       invalidateAllocation(qc);
     },
   });
 }
 
-/** `POST /api/jobs/run-daily` — trigger the daily quote refresh + snapshot. */
+/** `POST /api/jobs/run-daily`: trigger the daily quote refresh. */
 export function useRunDaily() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: () => apiPost<RunDailyResult>("/api/jobs/run-daily"),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: queryKeys.positions });
-      void qc.invalidateQueries({ queryKey: queryKeys.evolution });
+      void qc.invalidateQueries({ queryKey: returnsKey });
       invalidateAllocation(qc);
       void qc.invalidateQueries({ queryKey: queryKeys.latestQuotes });
       void qc.invalidateQueries({ queryKey: queryKeys.jobsStatus });

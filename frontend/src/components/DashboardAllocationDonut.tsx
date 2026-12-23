@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo } from "react";
 import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from "recharts";
 
 import type { ClassAllocation } from "../api/types";
 import { formatBRL, formatPct } from "../lib/format";
+import { usePrefersDark } from "../lib/usePrefersDark";
 
 interface DashboardAllocationDonutProps {
   allocation: ClassAllocation[];
@@ -28,28 +29,6 @@ const FALLBACK_COLORS: readonly (readonly [string, string])[] = [
   ["#eb6834", "#d95926"], // orange
   ["#008300", "#008300"], // green
 ];
-
-/** Tracks the OS/browser `prefers-color-scheme` so SVG hex can follow the theme. */
-function usePrefersDark(): boolean {
-  const [dark, setDark] = useState(
-    () =>
-      typeof window !== "undefined" &&
-      typeof window.matchMedia === "function" &&
-      window.matchMedia("(prefers-color-scheme: dark)").matches,
-  );
-
-  useEffect(() => {
-    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
-      return;
-    }
-    const query = window.matchMedia("(prefers-color-scheme: dark)");
-    const handler = (event: MediaQueryListEvent) => setDark(event.matches);
-    query.addEventListener("change", handler);
-    return () => query.removeEventListener("change", handler);
-  }, []);
-
-  return dark;
-}
 
 interface Slice {
   name: string;
