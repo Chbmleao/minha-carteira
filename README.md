@@ -44,8 +44,55 @@ target. Type the amount you are about to invest and the app splits it:
 Prices come from brapi, with yfinance as a fallback, and are cached in SQLite. Refresh them with the
 "Atualizar cotações" button or let the built-in scheduler do it every 12 hours.
 
-Evolution, Bens e Direitos (income tax report) and the other B3 imports exist in the code but are
-hidden from the app until they are finished.
+**Returns (Rentabilidade)**
+Upload the Negociação and Movimentação exports as well and the app rebuilds your holdings day by day,
+then charts the time-weighted return (método de cotas) against CDI and Ibovespa for the month, the
+year, the last 12 months or since the first trade. Daily prices, Tesouro Direto prices, CDI and
+Ibovespa are fetched automatically and stored in SQLite. Renames, splits and quantity differences
+found against the latest Posição are applied automatically and listed under "Ajustes automáticos".
+
+Bens e Direitos (income tax report) and the other B3 imports exist in the code but are hidden from
+the app until they are finished.
+
+## Known limitations
+
+What the return chart does not handle yet:
+
+- CDB, CRI, LCI, LCA and debêntures are left out of the curve. Their purchase history in the B3
+  exports is incomplete and they have no public price; the page shows their value and share instead.
+- An asset with no price history at all (delisted ones such as BCFF11) is valued at its remaining
+  cost and listed under "Sem cotação". It adds no price return while held.
+- Before an asset's first stored close, its value is back-filled from that close, so the gap
+  between the trade price and that first close lands on the buy day.
+- Income is booked on the payment date, not the ex-date.
+- Tesouro Direto buys are paid at the purchase PU and valued at the "PU Base Manha", so each
+  purchase shows a small spread loss.
+- A bad close from yfinance (for example a price off by 100x for a few days) goes straight into
+  the curve; there is no outlier filter.
+- Gaps between uploaded Negociação or Movimentação periods are not detected.
+- Returns are gross of taxes. Only assets in B3 custody are covered, and nothing before the
+  earliest exported date. Shares sold with no recorded buy (bought before that date) are brought
+  in on the sale day at that day's close, or at the sale price when there is none, and listed
+  under "Ajustes automáticos", so what they earned before the sale is not counted.
+- A "Resgate" closes the position at its market value and books its cash as income, which fits
+  mergers (the cash is only for fractions). A fund liquidated fully for cash would count that
+  cash twice.
+- A rename is found only when the old code's surplus matches the new code's shortfall exactly.
+  It is missed when a sale under the new code settled by the Posição date, or when the old code
+  had shares from before the earliest exported date. Quantities on the Posição date are still
+  right, but the old code is removed by its own adjustment, on its last Atualização or else on
+  the Posição date, and until then it stays in the curve at its own price. Value and return in
+  that window are off.
+- An adjustment dated before a split that only yfinance reports (no B3 row) is scaled by that
+  split too, so the curve ends above the Posição.
+- Any Tesouro Direto debit with a value is read as a sale or redemption. The sample export has
+  none, so a fee or tax row on a bond would be misread.
+- Tesouro Educa+ and Renda+ are not priced: their names carry the year payments start, not the
+  maturity. They are valued at the last purchase PU and listed under "Sem cotação".
+
+Planned next: CDB and CRI in the curve (needs the missing application dates), one line per Metas
+group, a monthly returns table, a Patrimônio vs investido chart, and income booked on the ex-date
+from yfinance dividends.
 
 ## Running locally
 
