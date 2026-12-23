@@ -195,6 +195,36 @@ class QuoteCache(Base):
     )
 
 
+class DailySeries(Base):
+    """One value of an external daily series. PK = (key, date).
+
+    Keys: ``PX:<TICKER>`` raw B3 close (not split-adjusted), ``TD:<Tipo>:<maturity>``
+    Tesouro PU, ``CDI`` daily rate in %, ``IBOV`` close and ``SPLIT:<TICKER>`` the
+    yfinance split ratio on its ex-date.
+    """
+
+    __tablename__ = "daily_series"
+
+    key: Mapped[str] = mapped_column(String, primary_key=True)
+    date: Mapped[_date] = mapped_column(Date, primary_key=True)
+    value: Mapped[Decimal] = mapped_column(Numeric(18, 8), nullable=False)
+
+
+class SeriesMeta(Base):
+    """What has been fetched for one ``daily_series`` key, and when it was tried.
+
+    ``covered_from``/``covered_to`` are the first and last dates actually received,
+    so a day the provider had not published yet is asked for again later.
+    """
+
+    __tablename__ = "series_meta"
+
+    key: Mapped[str] = mapped_column(String, primary_key=True)
+    covered_from: Mapped[_date | None] = mapped_column(Date, nullable=True)
+    covered_to: Mapped[_date | None] = mapped_column(Date, nullable=True)
+    attempted_at: Mapped[_datetime | None] = mapped_column(DateTime, nullable=True)
+
+
 class Snapshot(Base):
     """Cached equity-curve point per day (tasks 05/13). PK = date."""
 
