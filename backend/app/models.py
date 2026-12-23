@@ -97,6 +97,34 @@ class Provento(Base):
     )
 
 
+class Movement(Base):
+    """One row of the B3 *Movimentação* export, stored as exported.
+
+    The export mixes events the return curve needs (income, splits, mergers,
+    Tesouro purchases) with settlement and lending noise. Rows are kept raw and the
+    holdings rebuild decides what each one means, so a rule change never needs a
+    re-import.
+    """
+
+    __tablename__ = "movements"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    date: Mapped[_date] = mapped_column(Date, nullable=False, index=True)
+    direction: Mapped[str] = mapped_column(String, nullable=False)  # 'credit' | 'debit'
+    kind: Mapped[str] = mapped_column(String, nullable=False)
+    product: Mapped[str] = mapped_column(String, nullable=False)
+    # Absent for Tesouro and fixed income, which have no negotiation code.
+    ticker: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
+    quantity: Mapped[Decimal | None] = mapped_column(Numeric(18, 8), nullable=True)
+    unit_price: Mapped[Decimal | None] = mapped_column(Numeric(18, 8), nullable=True)
+    value: Mapped[Decimal | None] = mapped_column(Numeric(18, 2), nullable=True)
+    institution: Mapped[str | None] = mapped_column(String, nullable=True)
+    source_file: Mapped[str | None] = mapped_column(String, nullable=True)
+    imported_at: Mapped[_datetime] = mapped_column(
+        DateTime, nullable=False, default=_utcnow, server_default=func.now()
+    )
+
+
 class PositionReport(Base):
     """One position line from the B3 monthly report or daily position export.
 

@@ -21,6 +21,9 @@ so manually-entered trades (task 02b, ``origin='manual'``) survive re-imports.
 
 ``posicao`` (Relatório Consolidado Mensal) is keyed by the month it reports, so a
 re-upload replaces that month alone and months accumulate into a history.
+
+``movimentacao`` follows the same window rule as ``transactions``: an upload
+replaces the stored rows dated within its own first..last date and keeps the rest.
 """
 
 from __future__ import annotations
@@ -31,10 +34,10 @@ from io import BytesIO
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import Session
 
-from app.ingestion import position_report, positions, proventos, transactions
-from app.models import PositionReport, PositionSummary, Provento, Transaction
+from app.ingestion import movements, position_report, positions, proventos, transactions
+from app.models import Movement, PositionReport, PositionSummary, Provento, Transaction
 
-VALID_KINDS = ("positions", "transactions", "proventos", "posicao")
+VALID_KINDS = ("positions", "transactions", "proventos", "posicao", "movimentacao")
 
 
 def import_file(
@@ -56,6 +59,9 @@ def import_file(
     elif kind == "posicao":
         rows, warnings = position_report.parse_position_report(buffer, filename)
         _replace_position_report(db, rows, filename)
+    elif kind == "movimentacao":
+        rows, warnings = movements.parse_movements(buffer)
+        _replace_movements(db, rows, filename)
     else:  # proventos
         rows, warnings = proventos.parse_proventos(buffer)
         _replace_proventos(db, rows, filename)
@@ -97,6 +103,9 @@ def import_status(db: Session) -> dict:
             PositionReport.reference_date,
             PositionReport.reference_date,
         ),
+        "movements": _table_status(
+            db, Movement, Movement.imported_at, Movement.date, Movement.date
+        ),
     }
 
 
@@ -137,6 +146,14 @@ def _replace_proventos(db: Session, rows: list[dict], filename: str | None) -> N
             covered = or_(covered, Provento.pay_date.is_(None))
         db.execute(delete(Provento).where(covered))
     db.add_all([Provento(source_file=filename, **row) for row in rows])
+
+
+def _replace_movements(db: Session, rows: list[dict], filename: str | None) -> None:
+    window = _date_window(rows, "date")
+    if window:
+        start, end = window
+        db.execute(delete(Movement).where(Movement.date.between(start, end)))
+    db.add_all([Movement(source_file=filename, **row) for row in rows])
 
 
 def _replace_position_report(

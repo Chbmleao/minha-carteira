@@ -38,3 +38,4 @@ class ImportStatus(APIModel):
     position_summary: TableStatus
     proventos: TableStatus
     position_report: TableStatus
+    movements: TableStatus
