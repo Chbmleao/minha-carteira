@@ -3,12 +3,11 @@
 Self-contained: an isolated in-memory SQLite DB per test and deterministic fake /
 counting quote services (no network). We never construct the FastAPI app or a
 TestClient (sibling feature layers may be mid-write); the job logic is exercised
-through ``refresh.run_daily`` / ``snapshot_today`` / ``refresh_quotes`` and the
-importable ``jobs.scheduler`` directly.
+through ``refresh.run_daily`` / ``refresh_quotes`` and the importable
+``jobs.scheduler`` directly.
 
 Covers the acceptance criteria:
-- a ``run_daily`` refreshes quotes and writes exactly one snapshot per day,
-- ``snapshot_today`` is idempotent per date (re-run updates, never duplicates),
+- a ``run_daily`` refreshes quotes (and no longer writes a snapshot),
 - request volume stays within free-tier limits (reads hit the cache; refresh is a
   single forced fetch),
 - scheduler wiring is smoke-tested (the ``run_daily`` job is registered).
@@ -23,7 +22,7 @@ import pytest
 from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import sessionmaker
 
-from app.jobs.refresh import refresh_quotes, run_daily, snapshot_today
+from app.jobs.refresh import refresh_quotes, run_daily
 from app.jobs.scheduler import (
     JOB_ID,
     create_scheduler,
@@ -159,78 +158,11 @@ def _fake_service():
 
 
 # --------------------------------------------------------------------------- #
-# snapshot_today                                                               #
-# --------------------------------------------------------------------------- #
-
-
-def test_snapshot_today_computes_expected_values(db):
-    _seed_portfolio(db)
-    snap = snapshot_today(db, quote_service=_fake_service())
-
-    assert snap.date == TODAY
-    assert snap.total_value == Decimal("3500.00")  # 100 @ live 35
-    assert snap.total_cost == Decimal("3000.00")  # 100 @ avg 30
-    assert snap.contributions_to_date == Decimal("3000.00")  # net buys (evolution)
-    assert snap.cumulative_proventos == Decimal("50.00")
-
-
-def test_snapshot_today_idempotent_per_day(db):
-    _seed_portfolio(db)
-
-    snapshot_today(db, quote_service=_fake_service())
-    first_computed = db.get(Snapshot, TODAY).computed_at
-
-    snapshot_today(db, quote_service=_fake_service())
-
-    # Exactly one row for today, no matter how many times we run.
-    count_today = db.execute(
-        select(func.count()).select_from(Snapshot).where(Snapshot.date == TODAY)
-    ).scalar_one()
-    assert count_today == 1
-
-    snap = db.get(Snapshot, TODAY)
-    assert snap.total_value == Decimal("3500.00")
-    # Re-run refreshes computed_at (an update, not an insert).
-    assert snap.computed_at >= first_computed
-
-
-def test_snapshot_today_upserts_existing_row(db):
-    _seed_portfolio(db)
-    # Pre-existing stale snapshot for today.
-    db.add(
-        Snapshot(
-            date=TODAY,
-            total_value=Decimal("1.00"),
-            total_cost=Decimal("1.00"),
-            contributions_to_date=Decimal("1.00"),
-            cumulative_proventos=Decimal("1.00"),
-        )
-    )
-    db.commit()
-
-    snapshot_today(db, quote_service=_fake_service())
-
-    count_today = db.execute(
-        select(func.count()).select_from(Snapshot).where(Snapshot.date == TODAY)
-    ).scalar_one()
-    assert count_today == 1
-    assert db.get(Snapshot, TODAY).total_value == Decimal("3500.00")
-
-
-def test_snapshot_today_no_data_is_safe(db):
-    # No positions, no transactions -> a zeroed, still-idempotent snapshot.
-    snap = snapshot_today(db, quote_service=_fake_service())
-    assert snap.date == TODAY
-    assert snap.total_value == Decimal("0")
-    assert snap.contributions_to_date == Decimal("0")
-
-
-# --------------------------------------------------------------------------- #
 # run_daily                                                                    #
 # --------------------------------------------------------------------------- #
 
 
-def test_run_daily_refreshes_quotes_and_writes_one_snapshot(db):
+def test_run_daily_refreshes_quotes_and_writes_no_snapshot(db):
     _seed_portfolio(db)
     service = _fake_service()
 
@@ -238,24 +170,7 @@ def test_run_daily_refreshes_quotes_and_writes_one_snapshot(db):
 
     assert service.refresh_calls == 1  # exactly one forced refresh
     assert result.quotes_updated == 1
-    assert result.snapshot.date == TODAY
-
-    count_today = db.execute(
-        select(func.count()).select_from(Snapshot).where(Snapshot.date == TODAY)
-    ).scalar_one()
-    assert count_today == 1
-
-
-def test_run_daily_twice_same_day_keeps_one_snapshot(db):
-    _seed_portfolio(db)
-
-    run_daily(db, quote_service=_fake_service())
-    run_daily(db, quote_service=_fake_service())
-
-    count_today = db.execute(
-        select(func.count()).select_from(Snapshot).where(Snapshot.date == TODAY)
-    ).scalar_one()
-    assert count_today == 1
+    assert db.execute(select(func.count()).select_from(Snapshot)).scalar_one() == 0
 
 
 def test_refresh_quotes_forces_single_fetch(db):

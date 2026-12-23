@@ -3,9 +3,9 @@
 These call the ``app.api.trades`` endpoint functions directly against an isolated
 in-memory SQLite session (endpoints take ``db`` as a plain arg, so no FastAPI app /
 TestClient is needed — the app auto-imports sibling routers that may be mid-write in a
-parallel wave). ``HTTPException`` is asserted directly. Positions/evolution layering is
-exercised through the real ``build_positions`` / ``get_evolution_series`` (reused, not
-modified) with a mocked quote service.
+parallel wave). ``HTTPException`` is asserted directly. Positions layering is
+exercised through the real ``build_positions`` (reused, not modified) with a mocked
+quote service.
 """
 
 from __future__ import annotations
@@ -30,7 +30,6 @@ from app.api.trades import (
 )
 from app.models import Base, PositionSummary, Snapshot, Transaction
 from app.portfolio.positions import build_positions
-from app.portfolio.evolution import get_evolution_series
 from app.quotes.base import DailyClose, Quote
 
 
@@ -321,7 +320,7 @@ def test_delete_invalidates_snapshot_cache(db):
 
 
 # --------------------------------------------------------------------------- #
-# Positions & evolution integration (reused builders, not modified)          #
+# Positions integration (reused builders, not modified)                      #
 # --------------------------------------------------------------------------- #
 def test_manual_buy_updates_positions_weighted_avg(db):
     db.add(_summary("ITSA4", "100", "10", period_end=date(2024, 12, 31)))
@@ -348,20 +347,6 @@ def test_manual_sell_reduces_positions_quantity(db):
     view = build_positions(db, quote_service=FakeQuoteService("15"))
     p = next(p for p in view.positions if p.ticker == "ITSA4")
     assert p.quantity == 60.0
-
-
-def test_manual_trade_appears_in_evolution_series(db):
-    # No baseline: a manual buy alone must show up in the reconstructed equity curve.
-    create_trade(
-        _payload(ticker="ABCD3", side="buy", quantity=Decimal("10"),
-                 price=Decimal("5"), trade_date=date(2025, 1, 2)),
-        db=db,
-    )
-    series = get_evolution_series(
-        db, quote_service=FakeQuoteService("8"), to=date(2025, 1, 3)
-    )
-    assert series.points, "expected a non-empty evolution series"
-    assert series.points[-1].market_value == Decimal("80.00")  # 10 * 8
 
 
 # --------------------------------------------------------------------------- #

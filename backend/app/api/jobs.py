@@ -1,7 +1,7 @@
 """Job endpoints (task 13), auto-mounted under ``/api``.
 
-- ``POST /api/jobs/run-daily`` -> force a full refresh (latest quotes) + upsert
-  today's portfolio snapshot; also the target an external cron hits.
+- ``POST /api/jobs/run-daily`` -> force a refresh of the latest quotes; also the
+  target an external cron hits.
 - ``GET  /api/jobs/status``    -> freshness surface for the header (task 08):
   ``{last_quote_refresh, last_snapshot_date, next_run}``.
 
@@ -31,10 +31,6 @@ class RunDailyResult(APIModel):
     """Outcome of a manual/cron ``run-daily`` trigger."""
 
     quotes_updated: int
-    snapshot_date: date
-    total_value: float | None
-    contributions_to_date: float | None
-    cumulative_proventos: float | None
 
 
 class JobStatus(APIModel):
@@ -45,21 +41,10 @@ class JobStatus(APIModel):
     next_run: datetime | None = None
 
 
-def _as_float(value) -> float | None:
-    return float(value) if value is not None else None
-
-
 @router.post("/jobs/run-daily", response_model=RunDailyResult)
 def run_daily_endpoint(db: Session = Depends(get_db)) -> RunDailyResult:
     result = run_daily(db)
-    snap = result.snapshot
-    return RunDailyResult(
-        quotes_updated=result.quotes_updated,
-        snapshot_date=snap.date,
-        total_value=_as_float(snap.total_value),
-        contributions_to_date=_as_float(snap.contributions_to_date),
-        cumulative_proventos=_as_float(snap.cumulative_proventos),
-    )
+    return RunDailyResult(quotes_updated=result.quotes_updated)
 
 
 @router.get("/jobs/status", response_model=JobStatus)

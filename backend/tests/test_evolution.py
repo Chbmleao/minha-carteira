@@ -1,59 +1,44 @@
-"""Unit tests for patrimony evolution & rentability (task 05).
+"""Daily valuation of the rebuilt holdings and the return math over it.
 
-Self-contained: an isolated in-memory SQLite DB per test, a deterministic fake quote
-service (no network), and synthetic transactions/proventos. We never construct the
-FastAPI app/TestClient (sibling feature layers may be mid-write); the endpoint's
-domain logic is exercised through ``get_evolution_series`` + ``compute_metrics``
-directly.
-
-Covers the acceptance criteria:
-- dated series of patrimony/contributions/proventos from first trade → today,
-- adding cash does NOT inflate TWR (contributions separated from market gains),
-- reconstructed holdings on a past date match a hand-checked example,
-- repeat calls served from the snapshot cache; recompute after a new import,
-- granularity down-sampling (daily/weekly/monthly).
+Synthetic exports and stored closes only; the endpoint and the providers are
+covered in ``test_returns_api.py``.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta
 from decimal import Decimal
-from pathlib import Path
 
 import pytest
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-from app.models import Base, Provento, Snapshot, Transaction
-from app.portfolio.evolution import (
-    DailyPoint,
-    compute_daily_series,
-    downsample,
-    forward_filled_prices,
-    get_evolution_series,
-    holdings_as_of,
-)
+from app.ingestion import service
+from app.models import Base
+from app.portfolio import holdings
+from app.portfolio.evolution import DailyValue, downsample, forward_filled_prices, value_holdings
 from app.portfolio.returns import (
     absolute_gain,
-    build_cashflows,
-    compute_metrics,
+    period_base,
+    period_returns,
     simple_return,
     time_weighted_return,
     xirr,
 )
-from app.quotes.base import DailyClose
+from app.series import store
+from app.series.store import BusinessDays
+from tests.b3_files import movement, movimentacao, negociacao, trade
 
-_INPUT_DIR = Path(__file__).resolve().parents[2] / "input"
-_HISTORICO = _INPUT_DIR / "negociacao-2026-05-24-12-24-22.xlsx"
+WEEKDAYS = BusinessDays(set(), None, None)
+STOCK = "WXYZ3 - EMPRESA TESTE S.A."
+NOW = datetime(2030, 1, 1)
 
 
-@pytest.fixture
+@pytest.fixture()
 def db():
-    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, future=True)
+    engine = create_engine("sqlite:///:memory:", future=True)
     Base.metadata.create_all(engine)
-    Session = sessionmaker(bind=engine, future=True)
-    session = Session()
+    session = sessionmaker(bind=engine, future=True)()
     try:
         yield session
     finally:
@@ -61,409 +46,240 @@ def db():
         engine.dispose()
 
 
-# --------------------------------------------------------------------------- #
-# Test doubles / helpers                                                       #
-# --------------------------------------------------------------------------- #
+def _days(start: date, end: date) -> list[date]:
+    return [start + timedelta(days=i) for i in range((end - start).days + 1)]
 
 
-@dataclass
-class Txn:
-    """Lightweight transaction stand-in for the pure functions."""
-
-    trade_date: date
-    ticker: str
-    side: str
-    quantity: Decimal
-    value: Decimal
-
-
-@dataclass
-class Prov:
-    pay_date: date
-    net_value: Decimal
+def _rebuild(db, trades=(), moves=(), splits=None):
+    if trades:
+        service.import_file(db, "transactions", negociacao(list(trades)), "negociacao.xlsx")
+    if moves:
+        service.import_file(db, "movimentacao", movimentacao(list(moves)), "movimentacao.xlsx")
+    for ticker, rows in (splits or {}).items():
+        store.save(db, f"SPLIT:{ticker}", rows, today=date(2030, 1, 1), now=NOW)
+    return holdings.rebuild(holdings.load_inputs(db))
 
 
-class FakeQuoteService:
-    """Returns a fixed close for every day in range; records history() calls."""
-
-    def __init__(self, close_by_ticker: dict[str, Decimal]):
-        self._close = close_by_ticker
-        self.history_calls: list[tuple[str, date, date]] = []
-
-    def history(self, ticker, start, end):
-        self.history_calls.append((ticker, start, end))
-        close = self._close.get(ticker)
-        if close is None:
-            return []
-        days = (end - start).days
-        return [DailyClose(start + timedelta(days=i), Decimal(close)) for i in range(days + 1)]
+def _split_closes(before, after, split_day=date(2024, 3, 11)):
+    days = _days(date(2024, 3, 4), date(2024, 3, 15))
+    return {d: Decimal(before) if d < split_day else Decimal(after) for d in days}
 
 
-class SeriesQuoteService:
-    """Serves a per-ticker {date: close} map (sparse); records history() calls."""
-
-    def __init__(self, series: dict[str, dict[date, Decimal]]):
-        self._series = series
-        self.history_calls: list[tuple[str, date, date]] = []
-
-    def history(self, ticker, start, end):
-        self.history_calls.append((ticker, start, end))
-        rows = self._series.get(ticker, {})
-        return [DailyClose(d, Decimal(c)) for d, c in sorted(rows.items()) if start <= d <= end]
-
-
-def _add_txn(db, trade_date, ticker, side, quantity, value, imported_at=None):
-    t = Transaction(
-        trade_date=trade_date,
-        ticker=ticker,
-        market="a_vista",
-        side=side,
-        quantity=Decimal(str(quantity)),
-        price=Decimal("1"),
-        value=Decimal(str(value)),
-    )
-    if imported_at is not None:
-        t.imported_at = imported_at
-    db.add(t)
-    return t
-
-
-# --------------------------------------------------------------------------- #
-# Holdings reconstruction                                                      #
-# --------------------------------------------------------------------------- #
-
-
-def test_holdings_as_of_hand_checked():
-    txns = [
-        Txn(date(2024, 1, 2), "PETR4", "buy", Decimal("100"), Decimal("3000")),
-        Txn(date(2024, 1, 10), "MXRF11", "buy", Decimal("50"), Decimal("500")),
-        Txn(date(2024, 1, 20), "PETR4", "buy", Decimal("50"), Decimal("1600")),
-        Txn(date(2024, 2, 1), "PETR4", "sell", Decimal("30"), Decimal("1050")),
-    ]
-    # Before any trade.
-    assert holdings_as_of(txns, date(2024, 1, 1)) == {}
-    # After first buy only.
-    assert holdings_as_of(txns, date(2024, 1, 2)) == {"PETR4": Decimal("100")}
-    # Mid-January: PETR4 100 + MXRF11 50 (second PETR4 buy not yet).
-    assert holdings_as_of(txns, date(2024, 1, 15)) == {
-        "PETR4": Decimal("100"),
-        "MXRF11": Decimal("50"),
-    }
-    # After the second buy: 150 PETR4.
-    assert holdings_as_of(txns, date(2024, 1, 25)) == {
-        "PETR4": Decimal("150"),
-        "MXRF11": Decimal("50"),
-    }
-    # After the sell: 120 PETR4.
-    assert holdings_as_of(txns, date(2024, 2, 5)) == {
-        "PETR4": Decimal("120"),
-        "MXRF11": Decimal("50"),
-    }
-
-
-def test_holdings_drops_zeroed_positions():
-    txns = [
-        Txn(date(2024, 1, 2), "PETR4", "buy", Decimal("100"), Decimal("3000")),
-        Txn(date(2024, 1, 3), "PETR4", "sell", Decimal("100"), Decimal("3100")),
-    ]
-    assert holdings_as_of(txns, date(2024, 1, 5)) == {}
-
-
-# --------------------------------------------------------------------------- #
-# Forward fill                                                                 #
-# --------------------------------------------------------------------------- #
+def _values(valuation, start, end):
+    return {d.date: d.value for d in valuation.days if start <= d.date <= end}
 
 
 def test_forward_fill_carries_last_close_over_gaps():
-    rows = [
-        DailyClose(date(2024, 1, 2), Decimal("10.00")),
-        DailyClose(date(2024, 1, 5), Decimal("11.00")),
-    ]
+    rows = {
+        date(2024, 1, 2): Decimal("10.00"),
+        date(2024, 1, 5): Decimal("11.00"),
+    }
     dense = forward_filled_prices(rows, date(2024, 1, 1), date(2024, 1, 7))
-    # No price before the first close.
     assert date(2024, 1, 1) not in dense
-    assert dense[date(2024, 1, 2)] == Decimal("10.00")
-    # Jan 3-4 carry Jan 2's close.
     assert dense[date(2024, 1, 3)] == Decimal("10.00")
-    assert dense[date(2024, 1, 4)] == Decimal("10.00")
     assert dense[date(2024, 1, 5)] == Decimal("11.00")
-    # Jan 6-7 carry Jan 5's close.
     assert dense[date(2024, 1, 7)] == Decimal("11.00")
 
 
-# --------------------------------------------------------------------------- #
-# Daily valuation                                                              #
-# --------------------------------------------------------------------------- #
+def test_a_b3_split_credited_two_business_days_late_keeps_the_value_flat(db):
+    result = _rebuild(
+        db,
+        [trade("04/03/2024", "WXYZ3", 100, 20.0)],
+        [movement("13/03/2024", "Desdobro", STOCK, 100)],
+        splits={"WXYZ3": {date(2024, 3, 11): 2}},
+    )
+    valuation = value_holdings(result, {"WXYZ3": _split_closes("20", "10")}, date(2024, 3, 3), date(2024, 3, 15))
+    assert set(_values(valuation, date(2024, 3, 4), date(2024, 3, 15)).values()) == {Decimal("2000")}
 
 
-def test_daily_series_values_holdings_at_close():
-    txns = [Txn(date(2024, 1, 2), "PETR4", "buy", Decimal("100"), Decimal("3000"))]
-    prices = {"PETR4": {date(2024, 1, 2): Decimal("30"), date(2024, 1, 3): Decimal("32")}}
-    points, unpriced = compute_daily_series(txns, [], prices, date(2024, 1, 2), date(2024, 1, 3))
-    assert unpriced == []
-    assert [p.date for p in points] == [date(2024, 1, 2), date(2024, 1, 3)]
-    assert points[0].market_value == Decimal("3000.00")
-    assert points[0].contributions == Decimal("3000.00")
-    assert points[0].invested_cost == Decimal("3000.00")
-    assert points[0].flow == Decimal("3000.00")
-    # Day 2: 100 * 32 = 3200 market value, cost basis unchanged, no new flow.
-    assert points[1].market_value == Decimal("3200.00")
-    assert points[1].invested_cost == Decimal("3000.00")
-    assert points[1].flow == Decimal("0.00")
+def test_a_b3_grupamento_credited_late_keeps_the_value_flat(db):
+    result = _rebuild(
+        db,
+        [trade("04/03/2024", "WXYZ3", 100, 1.0)],
+        [movement("13/03/2024", "Grupamento", STOCK, 10)],
+        splits={"WXYZ3": {date(2024, 3, 11): Decimal("0.1")}},
+    )
+    valuation = value_holdings(result, {"WXYZ3": _split_closes("1", "10")}, date(2024, 3, 3), date(2024, 3, 15))
+    assert set(_values(valuation, date(2024, 3, 4), date(2024, 3, 15)).values()) == {Decimal("100")}
 
 
-def test_daily_series_accumulates_proventos():
-    txns = [Txn(date(2024, 1, 2), "PETR4", "buy", Decimal("100"), Decimal("3000"))]
-    prices = {"PETR4": {date(2024, 1, 2): Decimal("30")}}
-    provs = [Prov(date(2024, 1, 3), Decimal("12.34")), Prov(date(2024, 1, 4), Decimal("5.66"))]
-    points, _ = compute_daily_series(txns, provs, prices, date(2024, 1, 2), date(2024, 1, 5))
-    assert points[0].proventos == Decimal("0.00")  # before pay date
-    assert points[1].proventos == Decimal("12.34")
-    assert points[2].proventos == Decimal("18.00")  # cumulative
-    assert points[3].proventos == Decimal("18.00")
+def test_before_its_first_close_an_asset_is_valued_at_that_close(db):
+    result = _rebuild(db, [trade("04/03/2024", "WXYZ3", 10, 10.0)])
+    closes = {date(2024, 3, 8): Decimal("12"), date(2024, 3, 11): Decimal("13")}
+    valuation = value_holdings(result, {"WXYZ3": closes}, date(2024, 3, 3), date(2024, 3, 11))
+    values = _values(valuation, date(2024, 3, 4), date(2024, 3, 11))
+    assert values[date(2024, 3, 4)] == values[date(2024, 3, 8)] == Decimal("120")
+    assert values[date(2024, 3, 11)] == Decimal("130")
+    assert valuation.unpriced == {"WXYZ3": (date(2024, 3, 4), date(2024, 3, 7))}
+    assert valuation.unpriced_between(date(2024, 3, 8), date(2024, 3, 11)) == []
+    assert valuation.unpriced_between(date(2024, 3, 3), date(2024, 3, 11)) == ["WXYZ3"]
 
 
-def test_daily_series_unpriced_holding_valued_at_cost_and_flagged():
-    txns = [Txn(date(2024, 1, 2), "NEW3", "buy", Decimal("10"), Decimal("100"))]
-    # Price only appears on Jan 4.
-    prices = {"NEW3": {date(2024, 1, 4): Decimal("15")}}
-    points, unpriced = compute_daily_series(txns, [], prices, date(2024, 1, 2), date(2024, 1, 4))
-    assert unpriced == ["NEW3"]
-    # Jan 2-3: valued at cost basis 100.
-    assert points[0].market_value == Decimal("100.00")
-    assert points[1].market_value == Decimal("100.00")
-    # Jan 4: priced -> 10 * 15 = 150.
-    assert points[2].market_value == Decimal("150.00")
+def test_an_asset_with_no_close_is_valued_at_remaining_cost_flat_across_a_split(db):
+    result = _rebuild(
+        db,
+        [trade("04/03/2024", "WXYZ3", 10, 10.0), trade("20/03/2024", "WXYZ3", 5, 30.0, sell=True)],
+        [movement("11/03/2024", "Desdobro", STOCK, 10)],
+    )
+    valuation = value_holdings(result, {}, date(2024, 3, 3), date(2024, 3, 21))
+    values = _values(valuation, date(2024, 3, 4), date(2024, 3, 21))
+    assert values[date(2024, 3, 4)] == values[date(2024, 3, 19)] == Decimal("100.00")
+    assert values[date(2024, 3, 20)] == Decimal("75")
+    assert "WXYZ3" in valuation.unpriced
 
 
-def test_sell_reduces_cost_basis_at_average():
-    txns = [
-        Txn(date(2024, 1, 2), "PETR4", "buy", Decimal("100"), Decimal("3000")),  # avg 30
-        Txn(date(2024, 1, 5), "PETR4", "sell", Decimal("40"), Decimal("1600")),  # sell 40 @ 40
+def test_a_bond_missing_from_the_csv_is_valued_at_the_last_purchase_price(db):
+    bond = "Tesouro Prefixado 2027"
+    result = _rebuild(db, moves=[movement("04/03/2024", "Compra", bond, 2, 400.0, 800.0)])
+    valuation = value_holdings(result, {}, date(2024, 3, 3), date(2024, 3, 5))
+    assert valuation.days[-1].value == Decimal("800")
+    assert bond in valuation.unpriced
+
+
+def _day(day, value, inflow=0, outflow=0, income=0):
+    return DailyValue(day, Decimal(value), Decimal(inflow), Decimal(outflow), Decimal(income))
+
+
+D0 = date(2024, 3, 4)
+
+
+def _worked_example():
+    return [
+        _day(D0, 1000),
+        _day(D0 + timedelta(days=1), 1100),
+        _day(D0 + timedelta(days=2), 2200, inflow=1100),
+        _day(D0 + timedelta(days=3), 2090),
     ]
-    prices = {"PETR4": {date(2024, 1, 2): Decimal("30"), date(2024, 1, 5): Decimal("40")}}
-    points, _ = compute_daily_series(txns, [], prices, date(2024, 1, 2), date(2024, 1, 5))
-    last = points[-1]
-    # 60 shares left, cost basis 60 * 30 = 1800; contributions net = 3000 - 1600 = 1400.
-    assert last.invested_cost == Decimal("1800.00")
-    assert last.contributions == Decimal("1400.00")
-    assert last.market_value == Decimal("2400.00")  # 60 * 40
 
 
-# --------------------------------------------------------------------------- #
-# Return metrics                                                               #
-# --------------------------------------------------------------------------- #
+def test_twr_worked_example():
+    days = _worked_example()
+    assert time_weighted_return(days) == pytest.approx(0.045)
+    result = period_returns(days, base=D0, end=days[-1].date, cdi=None, ibov=None, calendar=WEEKDAYS)
+    assert result["metrics"]["twr"] == pytest.approx(0.045)
+    assert result["metrics"]["gain"] == pytest.approx(-10.0)
+    assert [p["wallet_pct"] for p in result["points"]] == pytest.approx([0, 0.1, 0.1, 0.045])
 
 
-def test_twr_ignores_contributions_flat_prices():
-    """Pure contributions with flat prices -> ~0% TWR but rising market value."""
-    txns = [
-        Txn(date(2024, 1, 1), "PETR4", "buy", Decimal("100"), Decimal("1000")),
-        Txn(date(2024, 1, 2), "PETR4", "buy", Decimal("100"), Decimal("1000")),
-        Txn(date(2024, 1, 3), "PETR4", "buy", Decimal("100"), Decimal("1000")),
-    ]
-    prices = {"PETR4": {d: Decimal("10") for d in [date(2024, 1, i) for i in range(1, 4)]}}
-    points, _ = compute_daily_series(txns, [], prices, date(2024, 1, 1), date(2024, 1, 3))
-    # Market value climbs with contributions...
-    assert [p.market_value for p in points] == [
-        Decimal("1000.00"),
-        Decimal("2000.00"),
-        Decimal("3000.00"),
-    ]
-    # ...but TWR stays flat.
-    assert time_weighted_return(points) == 0.0
-    # Simple return, by contrast, is 0 here too (no market move), sanity check.
-    last = points[-1]
-    assert simple_return(last.market_value, last.proventos, last.contributions) == 0.0
+def test_income_counts_as_return():
+    days = [_day(D0, 1000), _day(D0 + timedelta(days=1), 990, income=20)]
+    assert time_weighted_return(days) == pytest.approx(0.01)
 
 
-def test_twr_equals_price_change_no_flows():
-    """A price rise with no flows -> TWR = the price change %."""
-    txns = [Txn(date(2024, 1, 1), "PETR4", "buy", Decimal("100"), Decimal("1000"))]
-    prices = {
-        "PETR4": {
-            date(2024, 1, 1): Decimal("10"),
-            date(2024, 1, 2): Decimal("11"),
-            date(2024, 1, 3): Decimal("12"),
-        }
-    }
-    points, _ = compute_daily_series(txns, [], prices, date(2024, 1, 1), date(2024, 1, 3))
-    # 10 -> 12 is +20%.
-    assert time_weighted_return(points) == pytest.approx(0.2)
+def test_a_buy_larger_than_the_wallet_does_not_inflate_that_day():
+    flat = [_day(D0, 100), _day(D0 + timedelta(days=1), 10100, inflow=10000)]
+    assert time_weighted_return(flat) == 0
+    rising = [_day(D0, 100), _day(D0 + timedelta(days=1), 10201, inflow=10000)]
+    assert time_weighted_return(rising) == pytest.approx(0.01)
+
+
+def test_a_day_with_nothing_invested_adds_no_return():
+    days = [_day(D0, 0), _day(D0 + timedelta(days=1), 0, income=5), _day(D0 + timedelta(days=2), 0)]
+    result = period_returns(days, base=D0, end=days[-1].date, cdi=None, ibov=None, calendar=WEEKDAYS)
+    assert result["metrics"]["twr"] == 0
+    assert result["metrics"]["gain"] == 5.0
+
+
+# Growth of 0.1% per calendar day from 2023-01-01, CDI 0.04% and Ibovespa +1 point
+# per weekday, so each period's expected value follows from its day count.
+START = date(2023, 1, 1)
+TODAY = date(2024, 6, 12)  # Wednesday
+END = date(2024, 6, 11)
+
+
+def _wallet(first=START):
+    days = _days(first - timedelta(days=1), END)
+    return [_day(d, Decimal("1000") * Decimal("1.001") ** (d - days[0]).days) for d in days]
+
+
+def _benchmarks():
+    weekdays = [d for d in _days(date(2022, 12, 1), END) if d.weekday() < 5]
+    return {d: Decimal("0.04") for d in weekdays}, {d: Decimal(1000 + i) for i, d in enumerate(weekdays)}
+
+
+def _weekdays_in(start, end):
+    return len([d for d in _days(start, end) if d.weekday() < 5])
+
+
+@pytest.mark.parametrize(
+    ("period", "base"),
+    [
+        ("month", date(2024, 5, 31)),
+        ("ytd", date(2023, 12, 29)),
+        ("12m", date(2023, 6, 9)),
+        ("all", date(2022, 12, 31)),
+    ],
+)
+def test_period_math(period, base):
+    assert period_base(period, today=TODAY, end=END, first_event=START, calendar=WEEKDAYS) == base
+    cdi, ibov = _benchmarks()
+    result = period_returns(_wallet(), base=base, end=END, cdi=cdi, ibov=ibov, calendar=WEEKDAYS)
+    metrics = result["metrics"]
+    assert metrics["twr"] == pytest.approx(1.001 ** (END - base).days - 1, abs=1e-6)
+    # CDI rows dated in [base, end): the row dated on the end day is not counted.
+    rows = _weekdays_in(base, END - timedelta(days=1))
+    assert metrics["cdi"] == pytest.approx(1.0004**rows - 1, abs=1e-6)
+    assert metrics["pct_of_cdi"] == pytest.approx(metrics["twr"] / metrics["cdi"], abs=1e-4)
+    base_close = ibov[base] if base in ibov else ibov[max(d for d in ibov if d <= base)]
+    assert metrics["ibov"] == pytest.approx(float(ibov[END] / base_close - 1), abs=1e-6)
+    first = result["points"][0]
+    assert first == {"date": base, "wallet_pct": 0.0, "cdi_pct": 0.0, "ibov_pct": 0.0}
+    assert all(p["date"].weekday() < 5 for p in result["points"][1:])
+
+
+def test_a_short_history_starts_every_line_the_day_before_the_first_event():
+    first = date(2024, 5, 1)
+    base = period_base("12m", today=TODAY, end=END, first_event=first, calendar=WEEKDAYS)
+    assert base == date(2024, 4, 30)
+    cdi, ibov = _benchmarks()
+    result = period_returns(_wallet(first), base=base, end=END, cdi=cdi, ibov=ibov, calendar=WEEKDAYS)
+    assert result["metrics"]["twr"] == pytest.approx(1.001 ** (END - base).days - 1, abs=1e-6)
+    rows = _weekdays_in(base, END - timedelta(days=1))
+    assert result["metrics"]["cdi"] == pytest.approx(1.0004**rows - 1, abs=1e-6)
+
+
+def test_month_on_its_first_day_is_an_empty_period():
+    today = date(2024, 7, 1)  # Monday
+    end = WEEKDAYS.previous(today)
+    base = period_base("month", today=today, end=end, first_event=START, calendar=WEEKDAYS)
+    assert base == end == date(2024, 6, 28)
+    cdi, ibov = _benchmarks()
+    result = period_returns(_wallet(), base=base, end=end, cdi=cdi, ibov=ibov, calendar=WEEKDAYS)
+    assert len(result["points"]) == 1
+    assert result["metrics"] == {"twr": 0.0, "cdi": 0.0, "pct_of_cdi": None, "ibov": 0.0, "gain": 0.0}
+
+
+def test_unavailable_benchmarks_are_null_and_pct_of_cdi_needs_positive_cdi():
+    result = period_returns(_wallet(), base=date(2024, 5, 31), end=END, cdi={}, ibov={}, calendar=WEEKDAYS)
+    assert result["metrics"]["cdi"] is None
+    assert result["metrics"]["ibov"] is None
+    assert result["metrics"]["pct_of_cdi"] is None
+    assert result["points"][-1]["cdi_pct"] is None
 
 
 def test_simple_return_and_absolute_gain():
     mv, prov, contrib = Decimal("1200"), Decimal("50"), Decimal("1000")
-    # (1200 + 50 - 1000) / 1000 = 0.25
     assert simple_return(mv, prov, contrib) == 0.25
     assert absolute_gain(mv, prov, contrib) == Decimal("250.00")
-    # No money in -> undefined.
     assert simple_return(Decimal("100"), Decimal("0"), Decimal("0")) is None
 
 
 def test_xirr_recovers_known_rate():
-    # Invest 1000 today, worth 1100 exactly one year later -> ~10% annualized.
     flows = [(date(2024, 1, 1), Decimal("-1000")), (date(2025, 1, 1), Decimal("1100"))]
-    rate = xirr(flows)
-    assert rate is not None
-    assert rate == pytest.approx(0.10, abs=1e-3)
+    assert xirr(flows) == pytest.approx(0.10, abs=1e-3)
 
 
 def test_xirr_none_when_degenerate():
-    assert xirr([(date(2024, 1, 1), Decimal("-1000"))]) is None  # single flow
-    # All same sign -> no root.
+    assert xirr([(date(2024, 1, 1), Decimal("-1000"))]) is None
     assert xirr([(date(2024, 1, 1), Decimal("-1000")), (date(2025, 1, 1), Decimal("-5"))]) is None
-
-
-def test_build_cashflows_shape():
-    points = [
-        DailyPoint(date(2024, 1, 1), Decimal("1000"), Decimal("1000"), Decimal("0"), Decimal("1000"), Decimal("1000")),
-        DailyPoint(date(2024, 1, 2), Decimal("1010"), Decimal("1000"), Decimal("5"), Decimal("1000"), Decimal("0")),
-    ]
-    flows = build_cashflows(points)
-    # Day 1: -1000 outflow. Day 2: +5 provento inflow. Final: +1010 value.
-    assert (date(2024, 1, 1), Decimal("-1000")) in flows
-    assert (date(2024, 1, 2), Decimal("5")) in flows
-    assert flows[-1] == (date(2024, 1, 2), Decimal("1010"))
-
-
-def test_compute_metrics_empty_series():
-    m = compute_metrics([])
-    assert m == {"simple_return": None, "twr": None, "xirr": None, "absolute_gain": 0.0}
-
-
-# --------------------------------------------------------------------------- #
-# Granularity down-sampling                                                    #
-# --------------------------------------------------------------------------- #
-
-
-def _flat_point(d: date) -> DailyPoint:
-    return DailyPoint(d, Decimal("1"), Decimal("1"), Decimal("0"), Decimal("1"), Decimal("0"))
 
 
 def test_downsample_weekly_and_monthly():
     days = [date(2024, 1, 1) + timedelta(days=i) for i in range(40)]  # Jan 1 .. Feb 9
-    points = [_flat_point(d) for d in days]
-
+    points = [_day(d, 1) for d in days]
     assert downsample(points, "daily") == points
-
     weekly = downsample(points, "weekly")
-    # Each kept point is the last day of its ISO week (except the final partial week).
     for i, p in enumerate(weekly):
-        is_last = i == len(weekly) - 1
-        # Sunday is ISO weekday 7 -> last of the week, or the final point.
-        assert p.date.isoweekday() == 7 or is_last
-    assert weekly[-1].date == days[-1]
-
+        assert p.date.isoweekday() == 7 or i == len(weekly) - 1
     monthly = downsample(points, "monthly")
     assert [p.date for p in monthly] == [date(2024, 1, 31), days[-1]]
-
-
-# --------------------------------------------------------------------------- #
-# Orchestration + snapshot cache (DB-backed)                                   #
-# --------------------------------------------------------------------------- #
-
-
-def test_get_evolution_series_reconstructs_and_caches(db):
-    _add_txn(db, date.today() - timedelta(days=3), "PETR4", "buy", 100, 3000)
-    db.commit()
-
-    quotes = FakeQuoteService({"PETR4": Decimal("30")})
-    series = get_evolution_series(db, quote_service=quotes, to=date.today())
-
-    assert series.from_cache is False
-    assert series.as_of == date.today()
-    assert series.points[0].date == date.today() - timedelta(days=3)
-    assert series.points[-1].date == date.today()
-    assert series.points[-1].market_value == Decimal("3000.00")  # 100 * 30
-    assert quotes.history_calls  # provider was consulted
-    # Snapshots persisted, one per day.
-    assert db.execute(select(Snapshot)).all()
-
-    # Second call: fresh cache covering today -> served from snapshots, no quotes.
-    quotes2 = FakeQuoteService({"PETR4": Decimal("30")})
-    cached = get_evolution_series(db, quote_service=quotes2, to=date.today())
-    assert cached.from_cache is True
-    assert quotes2.history_calls == []  # cache hit -> no provider lookup
-    assert [p.date for p in cached.points] == [p.date for p in series.points]
-    assert cached.points[-1].market_value == series.points[-1].market_value
-
-
-def test_get_evolution_recomputes_after_new_import(db):
-    _add_txn(db, date.today() - timedelta(days=3), "PETR4", "buy", 100, 3000)
-    db.commit()
-
-    quotes = FakeQuoteService({"PETR4": Decimal("30"), "MXRF11": Decimal("10")})
-    first = get_evolution_series(db, quote_service=quotes, to=date.today())
-    assert first.points[-1].market_value == Decimal("3000.00")
-
-    # A new import lands with a timestamp AFTER the snapshots were computed.
-    later = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(days=1)
-    _add_txn(db, date.today() - timedelta(days=2), "MXRF11", "buy", 50, 500, imported_at=later)
-    db.commit()
-
-    quotes2 = FakeQuoteService({"PETR4": Decimal("30"), "MXRF11": Decimal("10")})
-    updated = get_evolution_series(db, quote_service=quotes2, to=date.today())
-    assert updated.from_cache is False  # stale cache -> recompute
-    assert quotes2.history_calls  # provider consulted again
-    # 100*30 + 50*10 = 3500.
-    assert updated.points[-1].market_value == Decimal("3500.00")
-
-
-def test_twr_not_inflated_end_to_end(db):
-    """Two equal contributions at a flat price -> endpoint metrics show ~0% TWR."""
-    day0 = date.today() - timedelta(days=2)
-    day1 = date.today() - timedelta(days=1)
-    _add_txn(db, day0, "PETR4", "buy", 100, 1000)
-    _add_txn(db, day1, "PETR4", "buy", 100, 1000)
-    db.commit()
-
-    quotes = SeriesQuoteService(
-        {"PETR4": {day0: Decimal("10"), day1: Decimal("10"), date.today(): Decimal("10")}}
-    )
-    series = get_evolution_series(db, quote_service=quotes, to=date.today())
-    metrics = compute_metrics(series.points)
-
-    # Contributions doubled the patrimony but TWR is flat.
-    assert series.points[-1].market_value == Decimal("2000.00")
-    assert series.points[-1].contributions == Decimal("2000.00")
-    assert metrics["twr"] == 0.0
-
-
-def test_empty_portfolio_returns_empty(db):
-    series = get_evolution_series(db, quote_service=FakeQuoteService({}), to=date.today())
-    assert series.points == []
-    assert compute_metrics(series.points)["absolute_gain"] == 0.0
-
-
-# --------------------------------------------------------------------------- #
-# Realistic B3 sample (skipped when the gitignored input file is absent)       #
-# --------------------------------------------------------------------------- #
-
-
-@pytest.mark.skipif(not _HISTORICO.exists(), reason="B3 histórico sample not present")
-def test_real_historico_reconstruction(db):
-    from app.ingestion.transactions import parse_transactions
-
-    rows, _ = parse_transactions(_HISTORICO)
-    for r in rows:
-        db.add(Transaction(origin="import", **r))
-    db.commit()
-
-    tickers = sorted({r["ticker"] for r in rows})
-    quotes = FakeQuoteService({t: Decimal("10") for t in tickers})
-    series = get_evolution_series(db, quote_service=quotes, to=date.today())
-
-    assert series.points, "expected a non-empty equity curve from the real sample"
-    assert series.as_of == date.today()
-    # Contributions are strictly positive once the first buy lands.
-    assert series.points[-1].contributions > Decimal("0")
-    # Metrics compute without error on real data.
-    metrics = compute_metrics(series.points)
-    assert metrics["absolute_gain"] is not None
-
-    # Second call is served from cache.
-    quotes2 = FakeQuoteService({t: Decimal("10") for t in tickers})
-    cached = get_evolution_series(db, quote_service=quotes2, to=date.today())
-    assert cached.from_cache is True
-    assert quotes2.history_calls == []

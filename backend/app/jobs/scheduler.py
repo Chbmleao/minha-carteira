@@ -9,9 +9,6 @@ startup/shutdown lifecycle later.
 Design notes:
 - The job body opens its **own** short-lived ``SessionLocal`` (the scheduler runs on a
   background thread with no request/``get_db`` context) and always closes it.
-- ``snapshot_today`` is idempotent per date, so even if the interval fires several
-  times a day at most one snapshot row per day is written — the "guard against
-  duplicate same-day snapshots" the spec asks for.
 - Interval is configurable via the ``JOB_INTERVAL_HOURS`` env var (documented here so
   it can live in ``.env``); default is every 12 hours. Kept well within brapi's
   ~15k/month free tier for a single portfolio thanks to the quote cache.
@@ -61,11 +58,7 @@ def _run_daily_job() -> None:
     db = SessionLocal()
     try:
         result = run_daily(db)
-        logger.info(
-            "run_daily job complete: %s quotes refreshed, snapshot for %s",
-            result.quotes_updated,
-            result.snapshot.date,
-        )
+        logger.info("run_daily job complete: %s quotes refreshed", result.quotes_updated)
     except Exception:  # pragma: no cover - defensive: never let the thread die silently
         logger.exception("run_daily job failed")
     finally:
@@ -84,7 +77,7 @@ def create_scheduler(interval_hours: int | None = None) -> BackgroundScheduler:
         _run_daily_job,
         trigger=IntervalTrigger(hours=hours),
         id=JOB_ID,
-        name="Daily quote refresh + portfolio snapshot",
+        name="Daily quote refresh",
         replace_existing=True,
         max_instances=1,
         coalesce=True,
