@@ -170,6 +170,6 @@ def parse_movements(
         warnings.append(f"{skipped} linha(s) ignorada(s) (sem data/tipo/produto).")
     if unknown_kinds:
         warnings.append(
-            f"Movimentação(ões) não reconhecida(s), ignorada(s): {sorted(unknown_kinds)}."
+            f"Movimentação(ões) não reconhecida(s), ignorada(s): {', '.join(sorted(unknown_kinds))}."
         )
     return rows, warnings

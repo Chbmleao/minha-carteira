@@ -100,7 +100,7 @@ def test_unknown_kind_is_listed_once_in_the_warnings():
     )
     assert len(rows) == 2
     assert warnings == [
-        "Movimentação(ões) não reconhecida(s), ignorada(s): ['Evento Inventado']."
+        "Movimentação(ões) não reconhecida(s), ignorada(s): Evento Inventado."
     ]
 
 
