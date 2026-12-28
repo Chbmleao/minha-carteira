@@ -72,6 +72,7 @@ _KIND_RULES = {
     "cessao de direitos - solicitada": IGNORE,
     "recibo de subscricao": IGNORE,
     "solicitacao de subscricao": IGNORE,
+    "evento em dinheiro - excluido": IGNORE,
     "atualizacao": HINT,
 }
 

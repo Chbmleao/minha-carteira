@@ -91,6 +91,14 @@ def test_kinds_match_ignoring_case_accents_and_slash_spacing():
     assert movements.classify("debit", "Direitos de Subscrição - Não Exercido", product, None) == movements.IGNORE
 
 
+def test_a_cancelled_cash_event_is_ignored_without_a_warning():
+    rows, warnings = _parse(
+        [movement("01/02/2024", "Evento em Dinheiro - Excluído", "WXYZ3 - EMPRESA", 1, debit=True)]
+    )
+    assert len(rows) == 1
+    assert warnings == []
+
+
 def test_unknown_kind_is_listed_once_in_the_warnings():
     rows, warnings = _parse(
         [
