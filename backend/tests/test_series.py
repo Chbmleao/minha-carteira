@@ -324,3 +324,18 @@ def test_a_split_dated_today_is_undone_in_the_closes_stored_today(db):
     client.splits["ABCD3.SA"] = {TODAY: 2.0}
     _refresh(db, client, date(2024, 3, 11))
     assert store.load(db, "PX:ABCD3")[date(2024, 3, 19)] == Decimal("20")
+
+
+def test_a_position_import_lifts_the_wait_for_an_older_range(db):
+    from app.ingestion import service
+    from tests.b3_files import posicao
+
+    client = FakeYahoo()
+    client.closes["ABCD3.SA"] = {d: 10.0 for d in _weekdays(date(2024, 1, 1), TODAY)}
+    _refresh(db, client, date(2024, 3, 1))
+    later = NOW + timedelta(hours=1)
+
+    content = posicao([("ABCD3", 1, 10.0)])
+    service.import_file(db, "posicao", content, "posicao-2024-03-19.xlsx")
+    window = store.fetch_window(db, "PX:ABCD3", date(2024, 2, 1), today=TODAY, now=later)
+    assert window == (date(2024, 2, 1), date(2024, 2, 29))

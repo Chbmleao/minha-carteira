@@ -22,7 +22,13 @@ from decimal import Decimal
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
-from app.models import DailySeries, Movement, SeriesMeta, Transaction
+from app.models import (
+    DailySeries,
+    Movement,
+    PositionReport,
+    SeriesMeta,
+    Transaction,
+)
 
 RETRY_AFTER = timedelta(hours=6)
 _ONE_DAY = timedelta(days=1)
@@ -64,7 +70,10 @@ def tried_recently(db: Session, key: str, now: datetime, *, since_import: bool =
 
 
 def _imported_since(db: Session, when: datetime) -> bool:
-    latest = [db.scalar(select(func.max(m.imported_at))) for m in (Transaction, Movement)]
+    latest = [
+        db.scalar(select(func.max(m.imported_at)))
+        for m in (Transaction, Movement, PositionReport)
+    ]
     return any(day is not None and day > when for day in latest)
 
 
