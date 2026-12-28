@@ -132,7 +132,7 @@ def test_wrong_file_is_rejected_with_the_missing_columns_message(db):
     content = workbook({"Planilha": pd.DataFrame([{"Produto": "X", "Data": "01/01/2024"}])})
     with pytest.raises(ValueError) as exc:
         service.import_file(db, "movimentacao", content, "outro.xlsx")
-    assert "faltando coluna(s)" in str(exc.value)
+    assert str(exc.value).startswith("outro.xlsx: faltando coluna(s)")
     assert _stored(db) == []
 
 

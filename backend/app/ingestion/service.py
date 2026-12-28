@@ -54,13 +54,13 @@ def import_file(
         rows, warnings = positions.parse_summary(buffer)
         _replace_positions(db, rows)
     elif kind == "transactions":
-        rows, warnings = transactions.parse_transactions(buffer)
+        rows, warnings = transactions.parse_transactions(buffer, filename)
         _replace_transactions(db, rows, filename)
     elif kind == "posicao":
         rows, warnings = position_report.parse_position_report(buffer, filename)
         _replace_position_report(db, rows, filename)
     elif kind == "movimentacao":
-        rows, warnings = movements.parse_movements(buffer)
+        rows, warnings = movements.parse_movements(buffer, filename)
         _replace_movements(db, rows, filename)
     else:  # proventos
         rows, warnings = proventos.parse_proventos(buffer)

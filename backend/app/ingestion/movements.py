@@ -118,7 +118,7 @@ def classify(direction: str, kind: str, product: str | None, value) -> str:
     return _KIND_RULES.get(name, UNKNOWN)
 
 
-def _read(file_or_path):
+def _read(file_or_path, filename: str | None = None):
     try:
         df = pd.read_excel(file_or_path, sheet_name=SHEET_NAME)
     except ValueError:
@@ -126,13 +126,15 @@ def _read(file_or_path):
         if hasattr(file_or_path, "seek"):
             file_or_path.seek(0)
         df = pd.read_excel(file_or_path)
-    core._check_columns(df, REQUIRED_COLUMNS, "movimentacao.xlsx")
+    core._check_columns(df, REQUIRED_COLUMNS, filename or "movimentacao.xlsx")
     return df
 
 
-def parse_movements(file_or_path) -> tuple[list[dict], list[str]]:
+def parse_movements(
+    file_or_path, filename: str | None = None
+) -> tuple[list[dict], list[str]]:
     """Return ``(rows, warnings)`` where each row is ``Movement`` kwargs."""
-    df = _read(file_or_path)  # raises ValueError on bad columns
+    df = _read(file_or_path, filename)  # raises ValueError on bad columns
     rows: list[dict] = []
     skipped = 0
     unknown_kinds: set[str] = set()

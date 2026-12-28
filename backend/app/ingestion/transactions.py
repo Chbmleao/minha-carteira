@@ -35,7 +35,7 @@ _SIDE_MAP = {"compra": "buy", "venda": "sell"}
 _MARKET_MAP = {"mercado à vista": "a_vista", "mercado fracionário": "fracionario"}
 
 
-def _read(file_or_path):
+def _read(file_or_path, filename: str | None = None):
     try:
         df = pd.read_excel(file_or_path, sheet_name=SHEET_NAME)
     except ValueError:
@@ -43,13 +43,15 @@ def _read(file_or_path):
         if hasattr(file_or_path, "seek"):
             file_or_path.seek(0)
         df = pd.read_excel(file_or_path)
-    core._check_columns(df, REQUIRED_COLUMNS, "negociacao.xlsx")
+    core._check_columns(df, REQUIRED_COLUMNS, filename or "negociacao.xlsx")
     return df
 
 
-def parse_transactions(file_or_path) -> tuple[list[dict], list[str]]:
+def parse_transactions(
+    file_or_path, filename: str | None = None
+) -> tuple[list[dict], list[str]]:
     """Return ``(rows, warnings)`` where each row is ``Transaction`` kwargs."""
-    df = _read(file_or_path)  # raises ValueError on bad columns
+    df = _read(file_or_path, filename)  # raises ValueError on bad columns
     rows: list[dict] = []
     skipped = 0
     unknown_sides: set[str] = set()
