@@ -49,6 +49,7 @@ export function ImportPageUploadCard({
   const inputRef = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File | null>(null);
 
+  const warnings = importFile.data?.warnings ?? [];
   const rows = status?.rows ?? 0;
   const lastImportedAt = status?.last_imported_at ?? null;
   const coverageStart = status?.coverage_start ?? null;
@@ -148,6 +149,16 @@ export function ImportPageUploadCard({
           <p className="text-xs text-rose-600 dark:text-rose-400">
             {extractErrorMessage(importFile.error)}
           </p>
+        )}
+
+        {warnings.length > 0 && (
+          <ul className="space-y-1 rounded-md bg-amber-100 px-2 py-1.5 text-xs text-amber-800 dark:bg-amber-950/50 dark:text-amber-200">
+            {warnings.map((warning) => (
+              <li key={warning} className="break-words">
+                {warning}
+              </li>
+            ))}
+          </ul>
         )}
 
         <div className="mt-auto flex items-center justify-between gap-3 pt-1">
