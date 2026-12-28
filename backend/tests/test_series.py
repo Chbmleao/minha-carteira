@@ -326,6 +326,34 @@ def test_a_split_dated_today_is_undone_in_the_closes_stored_today(db):
     assert store.load(db, "PX:ABCD3")[date(2024, 3, 19)] == Decimal("20")
 
 
+def _closes_from(*values):
+    days = _weekdays(date(2024, 3, 1), date(2024, 3, 29))
+    return {day: Decimal(value) for day, value in zip(days, values)}
+
+
+def test_a_three_day_run_of_closes_100x_too_low_is_dropped():
+    closes = _closes_from("110", "110.13", "1.07", "1.07", "1.06", "109.58")
+    good = yahoo.drop_bad_closes(closes, {})
+    assert sorted(good.values()) == [Decimal("109.58"), Decimal("110"), Decimal("110.13")]
+
+
+def test_a_close_far_off_next_to_a_split_is_kept():
+    closes = _closes_from("100", "100", "10", "100")
+    split_day = sorted(closes)[2]
+    assert yahoo.drop_bad_closes(closes, {split_day: Decimal("10")}) == closes
+    assert len(yahoo.drop_bad_closes(closes, {})) == 3
+
+
+def test_a_permanent_level_change_is_kept():
+    closes = _closes_from("100", "100", "10", "11", "10", "12", "11", "10", "11")
+    assert yahoo.drop_bad_closes(closes, {}) == closes
+
+
+def test_the_first_and_last_closes_are_kept_without_a_neighbour_on_both_sides():
+    for closes in (_closes_from("1", "100", "100"), _closes_from("100", "100", "1")):
+        assert yahoo.drop_bad_closes(closes, {}) == closes
+
+
 def test_a_position_import_lifts_the_wait_for_an_older_range(db):
     from app.ingestion import service
     from tests.b3_files import posicao

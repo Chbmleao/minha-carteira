@@ -67,8 +67,9 @@ What the return chart does not handle yet:
 - Income is booked on the payment date, not the ex-date.
 - Tesouro Direto buys are paid at the purchase PU and valued at the "PU Base Manha", so each
   purchase shows a small spread loss.
-- A bad close from yfinance (for example a price off by 100x for a few days) goes straight into
-  the curve; there is no outlier filter.
+- A bad close from yfinance is ignored only when it is more than 5x off the good closes on both
+  sides, for at most five closes in a row, with no split within 10 days. A smaller or longer
+  glitch goes into the curve.
 - Gaps between uploaded Negociação or Movimentação periods are not detected.
 - Returns are gross of taxes. Only assets in B3 custody are covered, and nothing before the
   earliest exported date. Shares sold with no recorded buy (bought before that date) are brought

@@ -7,7 +7,8 @@ the day before the first event up to ``as_of``, the last completed business day.
 
 Per day each in-scope asset is worth its quantity times a price:
 
-- the stored raw close, carried forward over weekends, holidays and outages;
+- the stored raw close, carried forward over weekends, holidays, outages and
+  closes rejected as provider glitches;
 - before an asset's first stored close, that first close, so the first real
   close is not a fake jump (it moves the gap between the trade price and that
   close onto the buy day instead);
@@ -202,7 +203,7 @@ def _closes(db, reconciled: Reconciled, bond_keys: dict[str, str | None]) -> dic
             key = bond_keys.get(asset)
             closes[asset] = store.load(db, key) if key else {}
         else:
-            closes[asset] = store.load(db, yahoo.price_key(asset))
+            closes[asset] = yahoo.load_closes(db, asset)
     for rename in reconciled.renames:
         merged = {**closes.get(rename.new, {}), **closes.get(rename.old, {})}
         closes[rename.old] = closes[rename.new] = merged
