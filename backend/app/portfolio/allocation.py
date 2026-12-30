@@ -12,9 +12,12 @@ again: the derivation depends on which sheets the latest report happens to carry
 (an ETF lent out in full only shows up under Empréstimos), and a group changing
 under the user's feet would break sums they already balanced.
 
-The split hands an amount out in proportion to each asset's gap to its target, in
-whole shares for tickers and to the cent for buckets. Whatever cannot buy a whole
-share is returned as leftover instead of being pushed into fixed income.
+The split hands an amount out in proportion to each group's gap to its target, then
+inside each group in proportion to each asset's gap, in whole shares for tickers and
+to the cent for buckets. A group above its target gets nothing, even if one of its
+assets is below its own. A part too small for a whole share goes to the others, and
+what is still unspent after that is returned as leftover instead of being pushed into
+fixed income.
 """
 
 from __future__ import annotations
@@ -23,7 +26,7 @@ import re
 import unicodedata
 from dataclasses import dataclass, field
 from datetime import date as _date
-from decimal import ROUND_DOWN, ROUND_FLOOR, Decimal, InvalidOperation, localcontext
+from decimal import ROUND_DOWN, Decimal, InvalidOperation
 
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
@@ -41,6 +44,7 @@ from app.schemas import APIModel
 _ZERO = Decimal("0")
 _HUNDRED = Decimal("100")
 _CENT = Decimal("0.01")
+_SHARE_STEP = Decimal("1e-10")
 # Far below where the cent quantize overflows the decimal context (about 1e26).
 _MAX_AMOUNT = Decimal("1e15")
 
@@ -489,12 +493,66 @@ class SplitSlot:
     eligible: bool
 
 
-def _proportional(amount: Decimal, slots: list[SplitSlot]) -> dict[str, Decimal]:
-    total = sum((s.missing for s in slots), _ZERO)
-    # Rounding down keeps the shares from adding up to more than the amount.
-    with localcontext() as ctx:
-        ctx.rounding = ROUND_FLOOR
-        return {s.key: amount * s.missing / total for s in slots}
+def _proportional(amount: Decimal, gaps: dict[str, Decimal]) -> dict[str, Decimal]:
+    total = sum(gaps.values(), _ZERO)
+    # An asset's share divides its group's, already rounded, share. Rounding both to
+    # the same step far below a cent keeps one worth exactly a unit from landing just
+    # under its price. The error is too small to overspend: prices are whole cents.
+    return {key: (amount * gap / total).quantize(_SHARE_STEP) for key, gap in gaps.items()}
+
+
+def _usable_shares(
+    amount: Decimal, gaps: dict[str, Decimal], min_prices: dict[str, Decimal]
+) -> dict[str, Decimal]:
+    """Share of ``amount`` for each key that can use it, never above the key's gap.
+
+    A key whose share is below its entry in ``min_prices`` is dropped (the worst-off
+    first) and the rest re-split. Keys without an entry take any amount.
+    """
+    gaps = dict(gaps)
+    while gaps:
+        shares = _proportional(amount, gaps)
+        # Ranks the same as share / price, without the rounding that hides a tie.
+        short = {
+            key: gaps[key] / min_prices[key]
+            for key, share in shares.items()
+            if key in min_prices and share < min_prices[key]
+        }
+        if not short:
+            return {key: min(share, gaps[key]) for key, share in shares.items()}
+        lowest = min(short.values())
+        del gaps[max(key for key, ratio in short.items() if ratio == lowest)]
+    return {}
+
+
+def _buy_units(
+    amount: Decimal,
+    buyable: dict[str, list[SplitSlot]],
+    gaps: dict[str, Decimal],
+    spent: dict[str, Decimal],
+    quantities: dict[str, int],
+) -> Decimal:
+    """Buy one unit at a time with what is unspent; return what no unit fits in.
+
+    Each unit goes to the group with the largest gap left and, inside it, to the
+    asset with the largest gap left. Updates ``gaps``, ``spent`` and ``quantities``.
+    """
+    leftover = amount - sum(spent.values(), _ZERO)
+    while True:
+        fits = [
+            (-gap, group, spent[s.key] - s.missing, s.key, s.price)
+            for group, gap in gaps.items()
+            if gap > 0
+            for s in buyable[group]
+            if not s.bucket and s.missing - spent[s.key] > 0 and s.price <= leftover
+        ]
+        if not fits:
+            return leftover
+        _, group, _, key, price = min(fits)
+        quantities[key] += 1
+        spent[key] += price
+        gaps[group] -= price
+        leftover -= price
 
 
 def split_amount(
@@ -502,49 +560,80 @@ def split_amount(
 ) -> tuple[dict[str, Decimal], dict[str, int], Decimal]:
     """Split ``amount`` over ``slots``; return ``(spent, quantities, leftover)``.
 
-    Proportional to each gap first. A ticker whose share cannot buy one unit is
-    dropped (the worst-off first) and the rest re-split, so its money goes to
-    assets that can use it. Shares are then floored, and the leftover buys one
-    unit at a time for whichever ticker is still furthest from its target.
+    Proportional to each gap first, and never above it. A ticker whose share
+    cannot buy one unit is dropped (the worst-off first) and the rest re-split, so
+    its money goes to assets that can use it. Shares are then floored, and the
+    leftover buys one unit at a time for whichever ticker is still furthest from
+    its target.
     """
     spent = {s.key: _ZERO for s in slots}
     quantities = {s.key: 0 for s in slots if not s.bucket}
 
     candidates = [s for s in slots if s.eligible and s.missing > 0]
-    shares: dict[str, Decimal] = {}
-    while candidates:
-        shares = _proportional(amount, candidates)
-        short = {
-            s.key: shares[s.key] / s.price
-            for s in candidates
-            if not s.bucket and shares[s.key] < s.price
-        }
-        if not short:
-            break
-        lowest = min(short.values())
-        dropped = max(key for key, ratio in short.items() if ratio == lowest)
-        candidates = [s for s in candidates if s.key != dropped]
-
+    shares = _usable_shares(
+        amount,
+        {s.key: s.missing for s in candidates},
+        {s.key: s.price for s in candidates if not s.bucket},
+    )
     for slot in candidates:
+        share = shares.get(slot.key, _ZERO)
         if slot.bucket:
-            spent[slot.key] = shares[slot.key].quantize(_CENT, rounding=ROUND_DOWN)
+            spent[slot.key] = share.quantize(_CENT, rounding=ROUND_DOWN)
         else:
-            quantity = int(shares[slot.key] // slot.price)
+            quantity = int(share // slot.price)
             quantities[slot.key] = quantity
             spent[slot.key] = quantity * slot.price
 
-    leftover = amount - sum(spent.values(), _ZERO)
-    buyable = [s for s in slots if s.eligible and not s.bucket]
-    while True:
-        fits = [
-            s for s in buyable if s.missing - spent[s.key] > 0 and s.price <= leftover
-        ]
-        if not fits:
-            break
-        pick = min(fits, key=lambda s: (-(s.missing - spent[s.key]), s.key))
-        quantities[pick.key] += 1
-        spent[pick.key] += pick.price
-        leftover -= pick.price
+    # A lone group has no limit of its own.
+    leftover = _buy_units(
+        amount, {"": candidates}, {"": Decimal("Infinity")}, spent, quantities
+    )
+    return spent, quantities, leftover
+
+
+def split_by_group(
+    amount: Decimal, groups: dict[str, list[SplitSlot]]
+) -> tuple[dict[str, Decimal], dict[str, int], Decimal]:
+    """Split ``amount`` over ``groups``, then inside each; return as ``split_amount``.
+
+    A group's gap is the sum of its assets' gaps, the negative ones included, so an
+    overweight asset lowers what its group gets. What the groups cannot spend buys
+    one unit at a time across all of them, the group furthest from its target first.
+    """
+    buyable = {
+        group: [s for s in slots if s.eligible and s.missing > 0]
+        for group, slots in groups.items()
+    }
+    gaps: dict[str, Decimal] = {}
+    for group, slots in groups.items():
+        # Capped so the gap of an asset that cannot be bought (no quote) is not
+        # pushed onto the rest of its group.
+        gap = min(
+            sum((s.missing for s in slots), _ZERO),
+            sum((s.missing for s in buyable[group]), _ZERO),
+        )
+        if gap > 0:
+            gaps[group] = gap
+    shares = _usable_shares(
+        amount,
+        gaps,
+        {
+            group: min(s.price for s in buyable[group])
+            for group in gaps
+            if not any(s.bucket for s in buyable[group])
+        },
+    )
+
+    spent: dict[str, Decimal] = {}
+    quantities: dict[str, int] = {}
+    for group, slots in groups.items():
+        group_spent, group_quantities, _ = split_amount(shares.get(group, _ZERO), slots)
+        spent |= group_spent
+        quantities |= group_quantities
+        if group in gaps:
+            gaps[group] -= sum(group_spent.values(), _ZERO)
+
+    leftover = _buy_units(amount, buyable, gaps, spent, quantities)
     return spent, quantities, leftover
 
 
@@ -574,7 +663,7 @@ def build_plan(db: Session, amount: Decimal = _ZERO, quote_service=None) -> Allo
     base = total + amount
     meta: dict[str, Decimal] = {}
     missing: dict[str, Decimal] = {}
-    slots: list[SplitSlot] = []
+    slots: dict[str, list[SplitSlot]] = {group: [] for group in GROUPS}
     for asset in state.assets:
         meta[asset.key] = state.group_pcts[asset.group] * (asset.saved_pct or _ZERO) / _HUNDRED
         missing[asset.key] = base * meta[asset.key] / _HUNDRED - asset.value
@@ -583,7 +672,7 @@ def build_plan(db: Session, amount: Decimal = _ZERO, quote_service=None) -> Allo
             can_buy = asset.key != _OTHER_BUCKET or asset.held
         else:
             can_buy = asset.price is not None and asset.price > 0
-        slots.append(
+        slots[asset.group].append(
             SplitSlot(
                 key=asset.key,
                 missing=missing[asset.key],
@@ -598,7 +687,7 @@ def build_plan(db: Session, amount: Decimal = _ZERO, quote_service=None) -> Allo
     quantities: dict[str, int] = {}
     leftover = _ZERO
     if split:
-        spent, quantities, leftover = split_amount(amount, slots)
+        spent, quantities, leftover = split_by_group(amount, slots)
 
     warnings = list(state.warnings)
     unpriced = sum(1 for a in state.assets if a.kind == "ticker" and a.price is None)
