@@ -10,7 +10,6 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
-from sqlalchemy.pool import StaticPool
 
 from app.api import returns as returns_api
 from app.db import get_db
@@ -78,9 +77,11 @@ def _market(end=TODAY - timedelta(days=1)):
 
 
 @pytest.fixture()
-def engine():
+def engine(tmp_path):
     engine = create_engine(
-        "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool, future=True
+        f"sqlite:///{tmp_path / 'returns.db'}",
+        connect_args={"check_same_thread": False},
+        future=True,
     )
     Base.metadata.create_all(engine)
     yield engine
