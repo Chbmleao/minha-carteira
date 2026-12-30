@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 import time
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -17,7 +18,7 @@ from app.ingestion import service
 from app.main import app
 from app.models import Base
 from app.portfolio import reconciliation
-from app.series import Providers
+from app.series import Providers, b3
 from tests.b3_files import movement, movimentacao, negociacao, posicao, trade
 
 TODAY = date(2024, 6, 12)  # Wednesday
@@ -66,10 +67,30 @@ class FakeBcb:
 
 
 class FakeB3:
-    """Down by default: an empty file would mark its months as covered."""
+    """Down by default: an empty file would mark its months as covered.
+
+    With ``price`` set, every ticker closes at it on each weekday. A download waits
+    while ``gate`` is cleared.
+    """
+
+    def __init__(self):
+        self.price = None
+        self.calls = []
+        self.gate = threading.Event()
+        self.gate.set()
 
     def closes(self, month, tickers):
-        raise RuntimeError("B3 down")
+        self.calls.append(month)
+        assert self.gate.wait(5)
+        if self.price is None:
+            raise RuntimeError("B3 down")
+        days = [d for d in _weekdays(month, month + timedelta(days=30)) if d.month == month.month]
+        return {t: {d: Decimal(self.price) for d in days} for t in tickers}
+
+
+def _wait_for_fill():
+    assert b3._FILL_LOCK.acquire(timeout=5), "the fill never released its lock"
+    b3._FILL_LOCK.release()
 
 
 def _market(end=TODAY - timedelta(days=1)):
@@ -126,7 +147,8 @@ def providers():
 
 
 @pytest.fixture()
-def client(engine, providers, clock):
+def client(engine, providers, clock, monkeypatch):
+    monkeypatch.setattr(b3, "_halted_at", None)
     factory = sessionmaker(bind=engine, future=True)
 
     def _override():
@@ -137,6 +159,7 @@ def client(engine, providers, clock):
             session.close()
 
     app.dependency_overrides[get_db] = _override
+    app.dependency_overrides[returns_api.get_session_factory] = lambda: factory
     app.dependency_overrides[returns_api.get_providers] = lambda: providers
     app.dependency_overrides[returns_api.get_today] = lambda: clock.today
     app.dependency_overrides[returns_api.get_now] = lambda: clock.now
@@ -144,6 +167,8 @@ def client(engine, providers, clock):
         yield TestClient(app)
     finally:
         app.dependency_overrides.clear()
+        providers.b3.gate.set()
+        _wait_for_fill()
 
 
 def _import(db, trades=(), moves=(), position=None, name="posicao-2024-06-07-10-00-00.xlsx"):
@@ -169,6 +194,7 @@ def test_not_ready_until_both_exports_are_imported(client, db):
     _import(db, [BUY])
     body = _get(client)
     assert body["ready"] is False
+    assert body["history_loading"] is False
     assert body["points"] == []
     assert body["metrics"] is None
 
@@ -178,7 +204,7 @@ def test_shape_without_a_posicao(client, db):
     body = _get(client)
     assert set(body) == {
         "ready", "as_of", "base_date", "points", "metrics", "excluded",
-        "unpriced", "adjustments", "reconciled_with",
+        "unpriced", "adjustments", "reconciled_with", "history_loading",
     }
     assert body["ready"] is True
     assert body["as_of"] == "2024-06-11"
@@ -318,12 +344,15 @@ def test_with_series_stored_since_inception_is_fast_even_when_providers_fail(cli
         [trade("02/01/2020", t, 100, 10.0) for t in tickers],
         [movement("15/04/2024", "Dividendo", f"{tickers[0]} - EMPRESA", 1, 1, 1.0)],
     )
+    providers.b3.price = 10
     _get(client, "all")
+    _wait_for_fill()
     for source in (providers.yahoo, providers.tesouro, providers.bcb):
         source.fail = True
     started = time.perf_counter()
     body = _get(client, "all")
     assert time.perf_counter() - started < 2
+    assert body["history_loading"] is False
     assert body["metrics"]["twr"] > 0
 
 
@@ -392,3 +421,110 @@ def test_a_sale_with_no_buy_is_valued_at_its_own_close_when_the_ticker_is_bought
     metrics = _get(client, "all")["metrics"]
     assert abs(metrics["gain"] - 50) < 1
     assert metrics["twr"] > 0
+
+
+def test_the_first_answer_does_not_wait_for_b3_and_the_next_ones_use_its_prices(
+    client, db, providers
+):
+    providers.b3.price = 50
+    providers.b3.gate.clear()
+    _import(db, [BUY], [DIVIDEND])
+    first = _get(client, "all")
+    assert first["history_loading"] is True
+    second = _get(client, "month")
+    assert second["history_loading"] is True
+
+    providers.b3.gate.set()
+    _wait_for_fill()
+    # The second request started no fill of its own.
+    assert providers.b3.calls == [date(2024, m, 1) for m in range(2, 6)]
+    last = _get(client, "all")
+    assert last["history_loading"] is False
+    assert last["metrics"]["twr"] != first["metrics"]["twr"]
+    assert _get(client, "all") == last
+    assert len(providers.b3.calls) == 4
+
+
+def test_a_fill_that_ends_after_the_valuation_still_asks_for_one_more_request(
+    client, db, providers, monkeypatch
+):
+    providers.b3.price = 50
+    providers.b3.gate.clear()
+    _import(db, [BUY], [DIVIDEND])
+    first = _get(client, "all")
+
+    load = returns_api.evolution.load
+
+    def load_then_finish_the_fill(*args, **kwargs):
+        loaded = load(*args, **kwargs)
+        providers.b3.gate.set()
+        _wait_for_fill()
+        return loaded
+
+    with monkeypatch.context() as patch:
+        patch.setattr(returns_api.evolution, "load", load_then_finish_the_fill)
+        during = _get(client, "all")
+    assert during["history_loading"] is True
+    assert during["metrics"] == first["metrics"]
+
+    after = _get(client, "all")
+    assert after["history_loading"] is False
+    assert after["metrics"] != first["metrics"]
+
+
+def test_a_fill_that_starts_and_ends_during_a_request_still_asks_for_one_more(
+    client, db, providers, monkeypatch
+):
+    providers.b3.price = 50
+    _import(db, [BUY], [DIVIDEND])
+    load = returns_api.evolution.load
+
+    def load_then_let_another_request_fill(*args, **kwargs):
+        loaded = load(*args, **kwargs)
+        monkeypatch.setattr(returns_api.evolution, "load", load)
+        assert _get(client, "12m")["history_loading"] is True
+        _wait_for_fill()
+        return loaded
+
+    monkeypatch.setattr(returns_api.evolution, "load", load_then_let_another_request_fill)
+    during = _get(client, "all")
+    after = _get(client, "all")
+    assert during["metrics"] != after["metrics"]
+    assert during["history_loading"] is True
+    assert after["history_loading"] is False
+
+
+def test_b3_down_keeps_the_yahoo_curve_and_waits_six_hours(client, db, providers, clock):
+    _import(db, [BUY], [DIVIDEND])
+    first = _get(client, "all")
+    _wait_for_fill()
+    assert len(providers.b3.calls) == 2
+
+    clock.now += timedelta(hours=5)
+    again = _get(client, "all")
+    assert again["history_loading"] is False
+    assert again["metrics"] == first["metrics"]
+    assert again["metrics"]["twr"] > 0
+    assert len(providers.b3.calls) == 2
+
+    clock.now += timedelta(hours=1)
+    assert _get(client, "all")["history_loading"] is True
+    _wait_for_fill()
+    assert len(providers.b3.calls) == 4
+
+
+def test_an_import_during_a_fill_gets_its_own_fill_afterwards(client, db, providers):
+    providers.b3.price = 50
+    providers.b3.gate.clear()
+    _import(db, [BUY], [DIVIDEND])
+    _get(client)
+    _import(db, [BUY, trade("15/03/2024", "ABCD11", 10, 50.0)])
+    assert _get(client)["history_loading"] is True
+    providers.b3.gate.set()
+    _wait_for_fill()
+    assert len(providers.b3.calls) == 4
+
+    assert _get(client)["history_loading"] is True
+    _wait_for_fill()
+    assert providers.b3.calls[4:] == [date(2024, m, 1) for m in range(3, 6)]
+    assert _get(client)["history_loading"] is False

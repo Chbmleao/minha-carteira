@@ -9,6 +9,10 @@ Ratios are fractions (0.1234 = 12.34%). It answers 200 even when a provider is
 down: a benchmark with nothing stored comes back as ``null`` and the wallet line
 is drawn from what is stored. ``ready`` is false until both the Negociação and the
 Movimentação exports have been imported.
+
+Missing B3 price files are downloaded in the background after the wallet is
+valued. ``history_loading`` tells the page to ask again: the answer may still be
+missing prices that the running download brings.
 """
 
 from __future__ import annotations
@@ -21,12 +25,12 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.db import get_db
+from app.db import SessionLocal, get_db
 from app.models import PositionReport
 from app.portfolio import evolution
 from app.portfolio.returns import period_base, period_returns
 from app.schemas import APIModel
-from app.series import Providers, bcb, store, yahoo
+from app.series import Providers, b3, bcb, store, yahoo
 
 router = APIRouter(tags=["returns"])
 
@@ -70,6 +74,7 @@ class ReturnsResponse(APIModel):
     unpriced: list[str]
     adjustments: list[AutomaticChange]
     reconciled_with: date | None
+    history_loading: bool
 
 
 _NOTHING_EXCLUDED = Excluded(value=0.0, pct=0.0)
@@ -77,6 +82,11 @@ _NOTHING_EXCLUDED = Excluded(value=0.0, pct=0.0)
 
 def get_providers() -> Providers:
     return Providers()
+
+
+def get_session_factory():
+    """Sessions for the B3 download, which outlives the request and its session."""
+    return SessionLocal
 
 
 def get_today() -> date:
@@ -117,9 +127,13 @@ def portfolio_returns(
     period: Literal["month", "ytd", "12m", "all"] = "12m",
     db: Session = Depends(get_db),
     providers: Providers = Depends(get_providers),
+    session_factory=Depends(get_session_factory),
     today: date = Depends(get_today),
     now: datetime = Depends(get_now),
 ) -> ReturnsResponse:
+    # Read before anything else: a fill that ends while this request runs may have
+    # saved prices too late to be in this answer.
+    finished_before = b3.fills_finished()
     loaded = evolution.load(db, providers=providers, today=today, now=now)
     payload = {
         "ready": loaded.ready,
@@ -131,10 +145,20 @@ def portfolio_returns(
         "unpriced": [],
         "adjustments": [],
         "reconciled_with": None,
+        "history_loading": False,
     }
     if not loaded.ready:
         return ReturnsResponse(**payload)
 
+    is_filling = b3.start_fill(
+        db,
+        loaded.price_months,
+        client=providers.b3,
+        session_factory=session_factory,
+        today=today,
+        now=now,
+    )
+    payload["history_loading"] = is_filling or b3.fills_finished() != finished_before
     reconciled = loaded.reconciled
     payload["adjustments"] = [AutomaticChange(**item) for item in reconciled.changes()]
     payload["reconciled_with"] = reconciled.reference_date
