@@ -52,8 +52,18 @@ Prices come from brapi, with yfinance as a fallback, and are cached in SQLite. R
 Upload the Negociação and Movimentação exports as well and the app rebuilds your holdings day by day,
 then charts the time-weighted return (método de cotas) against CDI and Ibovespa for the month, the
 year, the last 12 months or since the first trade. Daily prices, Tesouro Direto prices, CDI and
-Ibovespa are fetched automatically and stored in SQLite. Renames, splits and quantity differences
-found against the latest Posição are applied automatically and listed under "Ajustes automáticos".
+Ibovespa are fetched automatically and stored in SQLite.
+
+Past closes of stocks, funds, BDRs and ETFs are the official ones, from B3's public monthly price
+files. The first visit to the page downloads the months you held something in the background (about
+470 MB and a minute for six years) and keeps only the prices of your tickers. Until that is done,
+and for the days B3 has not published yet, prices come from yfinance and the page updates by itself
+when the download ends. After that, opening the page downloads only what is missing: a month B3 just
+published, or the months of a newly imported ticker. A failed download is tried again when the page
+is opened at least six hours later. Splits and Ibovespa always come from yfinance.
+
+Renames, splits and quantity differences found against the latest Posição are applied automatically
+and listed under "Ajustes automáticos".
 
 Bens e Direitos (income tax report) and the other B3 imports exist in the code but are hidden from
 the app until they are finished.
@@ -64,16 +74,22 @@ What the return chart does not handle yet:
 
 - CDB, CRI, LCI, LCA and debêntures are left out of the curve. Their purchase history in the B3
   exports is incomplete and they have no public price; the page shows their value and share instead.
-- An asset with no price history at all (delisted ones such as BCFF11) is valued at its remaining
-  cost and listed under "Sem cotação". It adds no price return while held.
-- Before an asset's first stored close, its value is back-filled from that close, so the gap
-  between the trade price and that first close lands on the buy day.
+- An asset with no price history at B3 or yfinance is valued at its remaining cost and listed under
+  "Sem cotação". It adds no price return while held.
+- An asset received before its first trade (a new listing) is valued at that first close until then,
+  so the gap to the price paid lands on the day it was received. It is listed under "Sem cotação"
+  only when that takes more than 7 days.
+- A suspended ticker keeps its last close until it trades again or leaves the wallet.
+- B3 credits split shares 1 to 3 business days after the price adjusts. The yfinance split date
+  closes that gap, so a split yfinance does not have (BCFF11 in November 2023) shows as a dip for
+  those days in the daily views. "Desde o início" plots month-ends only, so it shows there only
+  when a month ends inside those days.
 - Income is booked on the payment date, not the ex-date.
 - Tesouro Direto buys are paid at the purchase PU and valued at the "PU Base Manha", so each
   purchase shows a small spread loss.
-- A bad close from yfinance is ignored only when it is more than 5x off the good closes on both
-  sides, for at most five closes in a row, with no split within 10 days. A smaller or longer
-  glitch goes into the curve.
+- On days that still come from yfinance, a bad close is ignored only when it is more than 5x off
+  the good closes on both sides, for at most five closes in a row, with no split within 10 days. A
+  smaller or longer glitch goes into the curve.
 - Gaps between uploaded Negociação or Movimentação periods are not detected.
 - Returns are gross of taxes. Only assets in B3 custody are covered, and nothing before the
   earliest exported date. Shares sold with no recorded buy (bought before that date) are brought
