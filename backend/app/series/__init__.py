@@ -14,7 +14,7 @@ from datetime import date as _date, datetime
 
 from sqlalchemy.orm import Session
 
-from app.series import bcb, store, tesouro, yahoo
+from app.series import b3, bcb, store, tesouro, yahoo
 
 # Two first loads at once would fetch the same keys and both insert their series_meta rows.
 _REFRESH_LOCK = threading.Lock()
@@ -27,6 +27,7 @@ class Providers:
     yahoo: object = field(default_factory=yahoo.YahooClient)
     tesouro: object = field(default_factory=tesouro.TesouroClient)
     bcb: object = field(default_factory=bcb.BcbClient)
+    b3: object = field(default_factory=b3.B3Client)
 
 
 def refresh(

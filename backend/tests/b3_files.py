@@ -1,13 +1,16 @@
-"""Small synthetic B3 exports for tests.
+"""Small synthetic B3 exports and price files for tests.
 
-Each builder returns xlsx bytes shaped like the real download (same sheet name and
-headers) from a handful of made-up rows, so no test depends on a real account.
+Each builder returns bytes shaped like the real download (same sheet name and
+headers, or same column positions) from a handful of made-up rows, so no test
+depends on a real account.
 """
 
 from __future__ import annotations
 
 import io
+import zipfile
 from datetime import date
+from decimal import Decimal
 
 import pandas as pd
 
@@ -131,3 +134,28 @@ def posicao(equities: list[tuple[str, float, float]], tesouro=(), renda_fixa=())
             ]
         )
     return workbook(sheets)
+
+
+def quote_line(day: date, ticker: str, close, *, market="010", factor=1, bdi="02") -> str:
+    """One price line of a COTAHIST file; columns no reader uses are left blank."""
+    line = [" "] * 245
+    for column, text in (
+        (1, "01"),
+        (3, day.strftime("%Y%m%d")),
+        (11, bdi),
+        (13, ticker.ljust(12)),
+        (25, market),
+        (109, f"{int(Decimal(str(close)) * 100):013d}"),
+        (211, f"{factor:07d}"),
+    ):
+        line[column - 1 : column - 1 + len(text)] = text
+    return "".join(line)
+
+
+def cotahist(lines: list[str], *, compression=zipfile.ZIP_DEFLATED) -> bytes:
+    """Zipped COTAHIST file with its header and trailer around ``lines``."""
+    header, trailer = "00COTAHIST.2024BOVESPA".ljust(245), "99COTAHIST.2024BOVESPA".ljust(245)
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression) as archive:
+        archive.writestr("COTAHIST_M032024.TXT", "\r\n".join([header, *lines, trailer, ""]))
+    return buffer.getvalue()

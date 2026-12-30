@@ -65,6 +65,13 @@ class FakeBcb:
         return {d: v for d, v in self.rates.items() if start <= d <= end}
 
 
+class FakeB3:
+    """Down by default: an empty file would mark its months as covered."""
+
+    def closes(self, month, tickers):
+        raise RuntimeError("B3 down")
+
+
 def _market(end=TODAY - timedelta(days=1)):
     days = _weekdays(date(2023, 1, 2), end)
     yahoo = FakeYahoo(
@@ -73,7 +80,9 @@ def _market(end=TODAY - timedelta(days=1)):
             "WXYZ3.SA": {d: 10.0 + 0.01 * i for i, d in enumerate(days)},
         }
     )
-    return Providers(yahoo=yahoo, tesouro=FakeTesouro(), bcb=FakeBcb({d: 0.04 for d in days}))
+    return Providers(
+        yahoo=yahoo, tesouro=FakeTesouro(), bcb=FakeBcb({d: 0.04 for d in days}), b3=FakeB3()
+    )
 
 
 @pytest.fixture()
