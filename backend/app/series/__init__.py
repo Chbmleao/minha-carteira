@@ -1,9 +1,11 @@
 """External daily series used by the return curve, kept in ``daily_series``.
 
-``refresh`` is the one entry point: given what the holdings need and since when, it
-brings every series up to date under the freshness rules in :mod:`app.series.store`
-and never raises, so a provider outage only leaves older data in place. Readers
-then use :func:`app.series.store.load`, which never touches the network.
+``refresh`` is the entry point for everything fetched while a request waits: given
+what the holdings need and since when, it brings every series up to date under the
+freshness rules in :mod:`app.series.store` and never raises, so a provider outage
+only leaves older data in place. The B3 price files are too large for that and are
+filled in the background by :func:`app.series.b3.start_fill`. Readers then use
+:func:`app.series.store.load`, which never touches the network.
 """
 
 from __future__ import annotations

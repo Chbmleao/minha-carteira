@@ -198,7 +198,8 @@ class QuoteCache(Base):
 class DailySeries(Base):
     """One value of an external daily series. PK = (key, date).
 
-    Keys: ``PX:<TICKER>`` raw B3 close (not split-adjusted), ``TD:<Tipo>:<maturity>``
+    Keys: ``B3:<TICKER>`` official close from the B3 monthly files, ``PX:<TICKER>``
+    yfinance close, both as traded (not split-adjusted), ``TD:<Tipo>:<maturity>``
     Tesouro PU, ``CDI`` daily rate in %, ``IBOV`` close and ``SPLIT:<TICKER>`` the
     yfinance split ratio on its ex-date.
     """
@@ -215,6 +216,10 @@ class SeriesMeta(Base):
 
     ``covered_from``/``covered_to`` are the first and last dates actually received,
     so a day the provider had not published yet is asked for again later.
+
+    B3 prices have one row per ticker and month, ``B3:<TICKER>:<YYYY-MM>``. There,
+    coverage is the whole month and means its file was parsed, even when it had no
+    close for the ticker.
     """
 
     __tablename__ = "series_meta"
