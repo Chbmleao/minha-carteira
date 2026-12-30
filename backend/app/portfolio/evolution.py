@@ -7,8 +7,9 @@ the day before the first event up to ``as_of``, the last completed business day.
 
 Per day each in-scope asset is worth its quantity times a price:
 
-- the stored raw close, carried forward over weekends, holidays, outages and
-  closes rejected as provider glitches;
+- the official B3 close, or the yfinance one in months whose B3 file is not stored
+  yet, carried forward over weekends, holidays, outages and yfinance closes
+  rejected as glitches;
 - before an asset's first stored close, that first close, so the first real
   close is not a fake jump (it moves the gap between the trade price and that
   close onto the buy day instead);
@@ -30,7 +31,7 @@ from decimal import Decimal
 
 from app.portfolio.holdings import Holdings
 from app.portfolio.reconciliation import Reconciled, exports_imported, reconcile
-from app.series import Providers, refresh, store, yahoo
+from app.series import Providers, b3, refresh, store, yahoo
 from app.series.store import BusinessDays
 
 _ZERO = Decimal("0")
@@ -38,6 +39,8 @@ _ONE_DAY = timedelta(days=1)
 # CDI and Ibovespa start a little before the first event so the base day, the day
 # before it, always has an Ibovespa close to compare against.
 _BENCHMARK_LEAD = timedelta(days=10)
+# Shares can arrive a few days before the first trade of a new listing.
+_FIRST_CLOSE_GRACE = timedelta(days=7)
 
 
 @dataclass(frozen=True)
@@ -54,7 +57,8 @@ class DailyValue:
 @dataclass
 class Valuation:
     days: list[DailyValue]
-    # Per asset, the first and last day it was held without any stored close.
+    # Per asset, the first and last day it was held without any stored close. An
+    # equity whose first close comes within a week of being held is left out.
     unpriced: dict[str, tuple[_date, _date]] = field(default_factory=dict)
 
     def unpriced_between(self, start: _date, end: _date) -> list[str]:
@@ -192,21 +196,85 @@ def value_holdings(
         days.append(DailyValue(day, value, inflow, outflow, income_by_day.get(day, _ZERO)))
         day += _ONE_DAY
 
-    return Valuation(days, {a: (s[0], s[1]) for a, s in unpriced.items()})
+    def listed(asset, first_held):
+        if asset in holdings.tesouro or asset not in first_close:
+            return True
+        return first_close[asset] - first_held > _FIRST_CLOSE_GRACE
+
+    return Valuation(days, {a: (s[0], s[1]) for a, s in unpriced.items() if listed(a, s[0])})
 
 
-def _closes(db, reconciled: Reconciled, bond_keys: dict[str, str | None]) -> dict:
+def _price_months(reconciled: Reconciled, as_of: _date) -> dict[str, set[_date]]:
+    """Months each equity needs prices for: held on some day, or with an event."""
     holdings = reconciled.holdings
-    closes = {}
+    months: dict[str, set[_date]] = {}
+    for asset, steps in holdings.steps.items():
+        if asset in holdings.tesouro:
+            continue
+        months[asset] = {b3.month_of(step.date) for step in steps}
+        ends = [step.date for step in steps[1:]] + [as_of]
+        for step, end in zip(steps, ends):
+            if step.quantity > 0:
+                months[asset] |= b3.months_between(step.date, end)
+    for rename in reconciled.renames:
+        both = months.get(rename.old, set()) | months.get(rename.new, set())
+        months[rename.old] = months[rename.new] = both
+    return months
+
+
+def _lacks_older_month(
+    needed: set[_date], covered: set[_date], unofficial: dict, as_of: _date
+) -> bool:
+    """True while a needed month has no price from either source yet.
+
+    The last finished month does not count: B3 may not have published it.
+    """
+    known = covered | {b3.month_of(day) for day in unofficial}
+    last_finished = b3.month_of(b3.month_of(as_of) - _ONE_DAY)
+    return any(month < last_finished for month in needed - known)
+
+
+def _closes(
+    db,
+    reconciled: Reconciled,
+    bond_keys: dict[str, str | None],
+    price_months: dict[str, set[_date]],
+    as_of: _date,
+) -> dict:
+    holdings = reconciled.holdings
+    # Read before any price: a month the fill saves in between then shows up in both
+    # sources instead of in neither.
+    covered = b3.covered_months(db)
+    closes, official, unofficial, splits = {}, {}, {}, {}
     for asset in holdings.steps:
         if asset in holdings.tesouro:
             key = bond_keys.get(asset)
             closes[asset] = store.load(db, key) if key else {}
-        else:
-            closes[asset] = yahoo.load_closes(db, asset)
+            continue
+        official[asset] = store.load(db, b3.price_key(asset))
+        unofficial[asset] = store.load(db, yahoo.price_key(asset))
+        splits[asset] = store.load(db, yahoo.split_key(asset))
     for rename in reconciled.renames:
-        merged = {**closes.get(rename.new, {}), **closes.get(rename.old, {})}
-        closes[rename.old] = closes[rename.new] = merged
+        for source in (official, unofficial, splits):
+            merged = {**source.get(rename.new, {}), **source.get(rename.old, {})}
+            source[rename.old] = source[rename.new] = merged
+        both = covered.get(rename.old, set()) & covered.get(rename.new, set())
+        covered[rename.old] = covered[rename.new] = both
+    for asset in official:
+        parsed = covered.get(asset, set())
+        if _lacks_older_month(price_months[asset], parsed, unofficial[asset], as_of):
+            # A half-downloaded history would carry its last close over a later split.
+            closes[asset] = yahoo.drop_bad_closes(unofficial[asset], splits[asset])
+            continue
+        # No B3 row in a covered month means no trade that day, whatever yfinance says.
+        unofficial[asset] = {
+            day: close
+            for day, close in unofficial[asset].items()
+            if b3.month_of(day) not in parsed
+        }
+        # Glitches are looked for across both, but only yfinance rows are ever dropped.
+        merged = {**unofficial[asset], **official[asset]}
+        closes[asset] = {**yahoo.drop_bad_closes(merged, splits[asset]), **official[asset]}
     return closes
 
 
@@ -220,6 +288,8 @@ class Loaded:
     reconciled: Reconciled | None = None
     valuation: Valuation | None = None
     first_event: _date | None = None
+    # Months of B3 prices the valuation wants per equity, stored or not.
+    price_months: dict[str, set[_date]] = field(default_factory=dict)
 
 
 def load(db, *, providers: Providers, today: _date, now: datetime | None = None) -> Loaded:
@@ -267,7 +337,7 @@ def load(db, *, providers: Providers, today: _date, now: datetime | None = None)
     first = first_event(reconciled.holdings)
     if first is None or first > as_of:
         return Loaded(True, as_of, calendar, reconciled)
-    valuation = value_holdings(
-        reconciled.holdings, _closes(db, reconciled, bond_keys), first - _ONE_DAY, as_of
-    )
-    return Loaded(True, as_of, calendar, reconciled, valuation, first)
+    price_months = _price_months(reconciled, as_of)
+    closes = _closes(db, reconciled, bond_keys, price_months, as_of)
+    valuation = value_holdings(reconciled.holdings, closes, first - _ONE_DAY, as_of)
+    return Loaded(True, as_of, calendar, reconciled, valuation, first, price_months)

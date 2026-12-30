@@ -11,8 +11,9 @@ reveals a split that is not stored yet, the ticker's whole history is fetched
 again in one go, so the stored series and the stored splits always come from the
 same view of the provider.
 
-The curve reads history from here only; brapi is never used for it (its free plan
-serves three months and has no split series).
+The curve uses these closes for months whose official B3 file is not stored yet (see
+:mod:`app.series.b3`), and the splits always; brapi is never used for it (its free
+plan serves three months and has no split series).
 """
 
 from __future__ import annotations
@@ -148,13 +149,6 @@ def drop_bad_closes(closes: dict, splits: dict) -> dict:
         previous = close
         i += 1
     return good
-
-
-def load_closes(db: Session, ticker: str) -> dict:
-    """Stored raw closes of ``ticker``, provider glitches left out."""
-    return drop_bad_closes(
-        store.load(db, price_key(ticker)), store.load(db, split_key(ticker))
-    )
 
 
 def refresh_ticker(
