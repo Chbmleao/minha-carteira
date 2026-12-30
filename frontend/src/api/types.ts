@@ -138,6 +138,8 @@ export interface ReturnsView {
   adjustments: AutomaticChange[];
   /** Reference date of the Posição the holdings were checked against. */
   reconciled_with: string | null;
+  /** True while B3 prices are being downloaded: ask again for the final numbers. */
+  history_loading: boolean;
 }
 
 /* ── Target allocation (TargetsView / AllocationPlan) ────────────────────── */

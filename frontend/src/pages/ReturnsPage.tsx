@@ -329,6 +329,7 @@ function ReturnsContent({ data, monthly }: { data: ReturnsView; monthly: boolean
       </Card>
 
       <div className="space-y-3">
+        {data.history_loading && <Notice>Buscando histórico de preços na B3...</Notice>}
         {data.excluded.value > 0 && (
           <Notice>
             Fora do gráfico: CDB, CRI e outros ({formatBRL(data.excluded.value)},{" "}
@@ -358,7 +359,7 @@ function ReturnsContent({ data, monthly }: { data: ReturnsView; monthly: boolean
  */
 export function ReturnsPage() {
   const [period, setPeriod] = useState<ReturnsPeriod>("12m");
-  const { data, isLoading, isError, error, refetch, isFetching } = useReturns(period);
+  const { data, isLoading, isError, error, refetch, isPlaceholderData } = useReturns(period);
 
   return (
     <div className="space-y-6">
@@ -399,7 +400,7 @@ export function ReturnsPage() {
       )}
 
       {!isLoading && !isError && data?.ready && (
-        <div className={clsx("space-y-6 transition-opacity", isFetching && "opacity-60")}>
+        <div className={clsx("space-y-6 transition-opacity", isPlaceholderData && "opacity-60")}>
           <ReturnsContent data={data} monthly={period === "all"} />
         </div>
       )}

@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import {
@@ -38,6 +39,8 @@ import type {
 
 const returnsKey = ["portfolio", "returns"] as const;
 
+const HISTORY_POLL_MS = 5_000;
+
 /** Central registry of React Query keys so hooks and invalidations stay in sync. */
 export const queryKeys = {
   health: ["health"] as const,
@@ -75,11 +78,32 @@ export function usePositions() {
 
 /** `GET /api/portfolio/returns?period=`: time-weighted return against CDI and Ibovespa. */
 export function useReturns(period: ReturnsPeriod) {
-  return useQuery({
+  const qc = useQueryClient();
+  const query = useQuery({
     queryKey: queryKeys.returns(period),
     queryFn: () => apiGet<ReturnsView>("/api/portfolio/returns", { period }),
     placeholderData: (previous) => previous,
+    refetchInterval: ({ state }) =>
+      state.status !== "error" && state.data?.history_loading
+        ? HISTORY_POLL_MS
+        : false,
   });
+
+  // Periods cached before the download ended still hold the old numbers. That can
+  // include this one, when switching to it is what turned `loading` off.
+  // There is no data while a period fails to load, which says nothing about the download.
+  const loading = query.data?.history_loading;
+  const wasLoading = useRef(false);
+  useEffect(() => {
+    if (loading === undefined) return;
+    if (wasLoading.current && !loading) {
+      qc.removeQueries({ queryKey: returnsKey, type: "inactive" });
+      void qc.invalidateQueries({ queryKey: returnsKey });
+    }
+    wasLoading.current = loading;
+  }, [loading, qc]);
+
+  return query;
 }
 
 /** `GET /api/allocation/targets`: group and asset targets for the Metas page. */
