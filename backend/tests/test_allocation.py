@@ -36,6 +36,7 @@ from app.portfolio.allocation import (
     parse_amount,
     save_targets,
     split_amount,
+    split_by_group,
 )
 from app.quotes.base import Quote
 
@@ -452,9 +453,9 @@ def _slot(key, missing, price=None, *, bucket=False, eligible=True):
     )
 
 
-def _split(amount, slots):
+def _split(amount, slots, split=split_amount):
     amount = Decimal(str(amount))
-    spent, quantities, leftover = split_amount(amount, slots)
+    spent, quantities, leftover = split(amount, slots)
     assert _ZERO <= leftover <= amount
     assert sum(spent.values(), _ZERO) + leftover == amount
     return spent, quantities, leftover
@@ -542,6 +543,285 @@ def test_split_without_candidates_keeps_the_amount():
 
 
 # --------------------------------------------------------------------------- #
+# Split by group                                                               #
+# --------------------------------------------------------------------------- #
+def _split_groups(amount, groups):
+    return _split(amount, groups, split=split_by_group)
+
+
+def test_group_split_skips_a_group_above_its_target():
+    spent, quantities, leftover = _split_groups(
+        1000,
+        {
+            "renda_fixa": [_slot("RF:IPCA", 300, bucket=True), _slot("RF:POS", -400, bucket=True)],
+            "acoes_br": [_slot("V", 600, 10)],
+            "fii": [_slot("H", 400, 20)],
+        },
+    )
+    assert spent["RF:IPCA"] == spent["RF:POS"] == 0
+    assert quantities == {"V": 60, "H": 20}
+    assert leftover == 0
+
+
+@pytest.mark.parametrize("eligible", [True, False])
+def test_group_split_overweight_asset_lowers_its_group_part(eligible):
+    _, quantities, leftover = _split_groups(
+        600,
+        {
+            "acoes_br": [_slot("A", 500, 10), _slot("B", -200, 10, eligible=eligible)],
+            "fii": [_slot("C", 300, 10)],
+        },
+    )
+    assert quantities == {"A": 30, "B": 0, "C": 30}
+    assert leftover == 0
+
+
+def test_group_split_drops_a_group_that_cannot_buy_a_share():
+    spent, quantities, leftover = _split_groups(
+        500,
+        {"renda_fixa": [_slot("RF:IPCA", 900, bucket=True)], "exterior": [_slot("X", 100, 200)]},
+    )
+    assert spent["RF:IPCA"] == 500
+    assert quantities == {"X": 0}
+    assert leftover == 0
+
+
+def test_group_split_keeps_a_group_that_can_buy_its_cheapest_share():
+    # exterior gets 27, short of A's 50 but enough for B.
+    spent, quantities, leftover = _split_groups(
+        30,
+        {
+            "exterior": [_slot("A", 90, 50), _slot("B", 90, 20)],
+            "renda_fixa": [_slot("RF:IPCA", 20, bucket=True)],
+        },
+    )
+    assert quantities == {"A": 0, "B": 1}
+    assert spent["RF:IPCA"] == 3
+    assert leftover == 7
+
+
+def test_group_split_cheapest_share_ignores_overweight_assets():
+    # fii gets 34, enough for B, which is above its target, but not for A.
+    spent, quantities, _ = _split_groups(
+        60,
+        {
+            "fii": [_slot("A", 100, 40), _slot("B", -20, 20)],
+            "renda_fixa": [_slot("RF:IPCA", 60, bucket=True)],
+        },
+    )
+    assert quantities == {"A": 0, "B": 0}
+    assert spent["RF:IPCA"] == 60
+
+
+def test_group_split_leftover_crosses_groups():
+    _, quantities, leftover = _split_groups(
+        200, {"fii": [_slot("P", 100, 12)], "acoes_br": [_slot("Q", 100, 45)]}
+    )
+    assert quantities == {"P": 9, "Q": 2}
+    assert leftover == 2
+
+
+def test_group_split_leftover_picks_the_group_before_the_asset():
+    # C misses more than A or B alone, but their group is the one furthest from its target.
+    _, quantities, leftover = _split_groups(
+        285,
+        {"acoes_br": [_slot("A", 90, 60), _slot("B", 85, 60)], "fii": [_slot("C", 110, 60)]},
+    )
+    assert quantities == {"A": 2, "B": 1, "C": 1}
+    assert leftover == 45
+
+
+def test_group_split_rounding_loses_no_money():
+    _, quantities, leftover = _split_groups(
+        100,
+        {
+            "acoes_br": [_slot("A", 40, 30)],
+            "exterior": [_slot("B", 40, 30)],
+            "fii": [_slot("C", 40, 10)],
+        },
+    )
+    assert quantities == {"A": 1, "B": 1, "C": 4}
+    assert leftover == 0
+
+
+def test_group_split_skips_a_group_exactly_on_target():
+    _, quantities, leftover = _split_groups(
+        50, {"acoes_br": [_slot("A", 50, 20), _slot("B", -50, 20)], "fii": [_slot("C", 50, 30)]}
+    )
+    assert quantities == {"A": 0, "B": 0, "C": 1}
+    assert leftover == 20
+
+
+def test_group_split_drops_the_lowest_part_to_price_ratio_first():
+    # A's group gets 20 for a price of 30 (0.67), B's gets 30 for 50 (0.6): B's goes.
+    _, quantities, leftover = _split_groups(
+        50, {"acoes_br": [_slot("A", 40, 30)], "fii": [_slot("B", 60, 50)]}
+    )
+    assert quantities == {"A": 1, "B": 0}
+    assert leftover == 20
+
+
+def test_group_split_never_gives_a_group_more_than_it_is_missing():
+    spent, quantities, leftover = _split_groups(
+        1000,
+        {"renda_fixa": [_slot("RF:IPCA", 100, bucket=True)], "exterior": [_slot("X", 900, 1200)]},
+    )
+    assert spent["RF:IPCA"] == 100
+    assert quantities == {"X": 0}
+    assert leftover == 900
+
+
+def test_group_split_limits_a_group_below_the_gap_of_its_asset():
+    # A still misses 20, but its group is missing 70 and has it all.
+    _, quantities, leftover = _split_groups(
+        80, {"acoes_br": [_slot("A", 90, 10), _slot("B", -20, 10)]}
+    )
+    assert quantities == {"A": 7, "B": 0}
+    assert leftover == 10
+
+
+def test_group_split_leftover_stops_once_the_group_reaches_its_target():
+    # The second share takes the group from 10 missing to 10 over, so A gets no third.
+    _, quantities, leftover = _split_groups(
+        150, {"exterior": [_slot("A", 50, 20), _slot("B", -20, 20)]}
+    )
+    assert quantities == {"A": 2, "B": 0}
+    assert leftover == 110
+
+
+def test_group_split_truncates_buckets_to_the_cent():
+    # B's part is 30.769...
+    spent, quantities, leftover = _split_groups(
+        100,
+        {"acoes_br": [_slot("A", 90, 50)], "renda_fixa": [_slot("B", 40, bucket=True)]},
+    )
+    assert quantities == {"A": 1}
+    assert spent["B"] == Decimal("30.76")
+    assert leftover == Decimal("19.24")
+
+
+def test_group_split_unpriced_asset_does_not_push_money_to_its_siblings():
+    _, quantities, leftover = _split_groups(
+        1000,
+        {
+            "acoes_br": [_slot("A", 50, 10), _slot("Z", 950, eligible=False)],
+            "fii": [_slot("C", 1000, 10)],
+        },
+    )
+    assert quantities == {"A": 4, "Z": 0, "C": 96}
+    assert leftover == 0
+
+
+def test_group_split_never_gives_an_asset_more_than_it_is_missing():
+    _, quantities, leftover = _split_groups(
+        1000, {"acoes_br": [_slot("X", 900, 1200), _slot("Y", 100, 10)]}
+    )
+    assert quantities == {"X": 0, "Y": 10}
+    assert leftover == 900
+
+
+def test_group_split_keeps_an_asset_whose_part_is_exactly_one_share():
+    # acoes_br gets 1000 / 3, of which 30% is exactly the 100 that A costs.
+    _, quantities, leftover = _split_groups(
+        1000,
+        {"acoes_br": [_slot("A", 300, 100), _slot("B", 700, 10)], "fii": [_slot("C", 2000, 10)]},
+    )
+    assert quantities == {"A": 1, "B": 23, "C": 67}
+    assert leftover == 0
+
+
+def test_group_split_levels_groups_with_equal_targets():
+    # 25k, 25k, 25k and 24k plus 11k is 110k, so every group ends at 27.5k.
+    held = {"renda_fixa": 25000, "fii": 25000, "exterior": 25000, "acoes_br": 24000}
+    spent, _, leftover = _split_groups(
+        11000,
+        {group: [_slot(group, 27500 - value, bucket=True)] for group, value in held.items()},
+    )
+    assert spent == {"renda_fixa": 2500, "fii": 2500, "exterior": 2500, "acoes_br": 3500}
+    assert leftover == 0
+
+
+def test_group_split_levels_assets_with_equal_targets():
+    _, quantities, leftover = _split_groups(
+        11000,
+        {
+            "acoes_br": [
+                _slot("A", 2500, 10),
+                _slot("B", 2500, 10),
+                _slot("C", 2500, 10),
+                _slot("D", 3500, 10),
+            ]
+        },
+    )
+    assert quantities == {"A": 250, "B": 250, "C": 250, "D": 350}
+    assert leftover == 0
+
+
+def test_group_split_drop_tie_removes_the_alphabetically_last_group():
+    # Both parts are 50 against a price of 90: fii goes, acoes_br takes the 100.
+    _, quantities, leftover = _split_groups(
+        100, {"fii": [_slot("A", 100, 90)], "acoes_br": [_slot("B", 100, 90)]}
+    )
+    assert quantities == {"A": 0, "B": 1}
+    assert leftover == 10
+
+
+def test_group_split_drop_tie_holds_when_the_parts_do_not_divide_evenly():
+    # Parts of 40 / 3 for a price of 20 and 80 / 3 for 40: both buy 2/3 of a share.
+    _, quantities, leftover = _split_groups(40, {"fii": [_slot("A", 20, 20), _slot("B", 40, 40)]})
+    assert quantities == {"A": 1, "B": 0}
+    assert leftover == 20
+
+
+def test_group_split_leftover_group_tie_buys_the_alphabetically_first():
+    _, quantities, leftover = _split_groups(
+        100, {"fii": [_slot("A", 50, 30)], "acoes_br": [_slot("B", 50, 30)]}
+    )
+    assert quantities == {"A": 1, "B": 2}
+    assert leftover == 10
+
+
+def test_group_split_leftover_asset_tie_buys_the_alphabetically_first():
+    # The groups get 110 and 36 and leave 30 and 16 unspent, enough together for one
+    # more share of P or Q, which both still miss 70.
+    _, quantities, leftover = _split_groups(
+        146,
+        {"acoes_br": [_slot("Q", 110, 40), _slot("P", 110, 40)], "fii": [_slot("C", 72, 20)]},
+    )
+    assert quantities == {"Q": 1, "P": 2, "C": 1}
+    assert leftover == 6
+
+
+def test_group_split_all_groups_dropped_leftover_still_buys():
+    _, quantities, leftover = _split_groups(
+        100, {"acoes_br": [_slot("X", 90, 200)], "fii": [_slot("Y", 10, 50)]}
+    )
+    assert quantities == {"X": 0, "Y": 1}
+    assert leftover == 50
+
+
+def test_group_split_without_a_group_to_fund_keeps_the_amount():
+    spent, _, leftover = _split_groups(
+        100,
+        {
+            "renda_fixa": [_slot("RF:IPCA", 50, bucket=True), _slot("RF:POS", -80, bucket=True)],
+            "acoes_br": [_slot("VALE3", -50, 10)],
+            "fii": [],
+        },
+    )
+    assert set(spent.values()) == {_ZERO}
+    assert leftover == 100
+
+
+def test_group_split_leaves_out_a_group_with_only_unpriced_assets():
+    _, quantities, leftover = _split_groups(
+        100, {"acoes_br": [_slot("Z", 900, eligible=False)], "fii": [_slot("C", 100, 10)]}
+    )
+    assert quantities == {"Z": 0, "C": 10}
+    assert leftover == 0
+
+
+# --------------------------------------------------------------------------- #
 # Plan                                                                         #
 # --------------------------------------------------------------------------- #
 def _target_portfolio(db, groups, assets):
@@ -597,6 +877,19 @@ def test_plan_overweight_asset_gets_nothing(db):
     assert rows["VALE3"].missing == -100
     assert rows["VALE3"].amount == 0
     assert rows["VALE3"].quantity == 0
+
+
+def test_plan_group_above_target_gets_nothing(db):
+    _seed_portfolio(db)
+    _target_portfolio(db, _groups(20, 20, 40, 20), VALID_ASSETS)
+
+    plan = build_plan(db, Decimal("500"), quote_service=FakeQuotes())
+    group = next(g for g in plan.groups if g.group == "renda_fixa")
+
+    assert group.missing < 0
+    assert any(a.missing > 0 for a in group.assets)
+    assert all(a.amount == 0 for a in group.assets)
+    assert group.amount == 0
 
 
 def test_plan_amount_far_above_what_is_missing_still_splits_proportionally(db):

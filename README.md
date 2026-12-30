@@ -32,11 +32,15 @@ Ações Brasil) and you can move any stock to another group. New assets start at
 For each group and asset: current value, current %, target % and how much is missing to reach the
 target. Type the amount you are about to invest and the app splits it:
 
-- assets further below their target get proportionally more
-- only whole shares are suggested; if an asset's share would not buy a single unit, its money goes
-  to the others
-- what is left after rounding buys one more share at a time, starting with the asset furthest
-  below target
+- the amount is divided between the groups first, then between the assets inside each group
+- groups and assets further below their target get proportionally more; one above its target gets
+  nothing, and neither does an asset below target in a group above target
+- only whole shares are suggested; if a group's or an asset's part would not buy a single unit, its
+  money goes to the others
+- no group or asset is given more than it is missing, except for a last share that may go slightly
+  over
+- what is left after rounding buys one more share at a time (never Renda Fixa): first inside each
+  group, then across groups, always starting with the one furthest below target
 - anything that still cannot be used shows as "Sobra"
 - it never suggests selling
 
